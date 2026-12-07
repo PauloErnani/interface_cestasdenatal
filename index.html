@@ -229,7 +229,7 @@ const setorTxt=s=>String(s||'').startsWith('Outro: ')?(String(s).slice(7).trim()
 const {useState,useEffect,useMemo,useRef}=React;
 const LS=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
 const LSset=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-const LS_KEYS=['cestas.fams','cestas.rotas','cestas.cfg','cestas.pend','cestas.base'];
+const LS_KEYS=['cestas.fams','cestas.rotas','cestas.cfg','cestas.pend','cestas.base','cestas.inf'];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const maskTel=d=>{d=digits(d).slice(0,11);return d.length>7?`(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`:d.length>2?`(${d.slice(0,2)}) ${d.slice(2)}`:d;};
 const fmtBR=s=>validDate(s)?s.split('-').reverse().join('/'):'';
@@ -626,7 +626,7 @@ const CMP_COLS=COLS.filter(k=>k!==VOL);
 const nowStr=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
 
 /* ---------- Entregas (acompanhamento ao vivo) ---------- */
-function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit}){
+function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit,infs=[]}){
   const [view,setView]=useState('aberto'),[fR,setFR]=useState('todas'),[q,setQ]=useState('');
   const base=useMemo(()=>fams.filter(f=>isActive(f)&&f[R26]!==''),[fams]);
   const cnt={entregue:0,problema:0,aberto:0};base.forEach(f=>cnt[entStatus(f)]++);
@@ -647,11 +647,11 @@ function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit}){
         <div className="flex flex-wrap items-end justify-between gap-3 mb-3"><div><div className="text-[13px] font-medium text-slate-500">Cestas entregues</div><div className="text-[32px] leading-tight font-semibold tabular text-slate-900">{cnt.entregue}<span className="text-slate-400 text-xl font-medium"> de {total}</span></div></div>
           <div className="text-right"><div className="text-2xl font-semibold tabular text-emerald-700">{pct(cnt.entregue,total)}%</div><div className="text-[13px] text-slate-500">concluído</div></div></div>
         <div className="bar h-3"><div style={{width:pct(cnt.entregue,total)+'%',background:'#16a34a'}}/><div style={{width:(total?cnt.problema*100/total:0)+'%',background:'#dc2626'}}/></div>
-        <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 text-[13px] text-slate-600 tabular"><span className="inline-flex items-center gap-1.5"><span className="dot bg-green-600"/>Entregues {cnt.entregue}</span><span className="inline-flex items-center gap-1.5"><span className="dot bg-red-600"/>Com problema {cnt.problema}</span><span className="inline-flex items-center gap-1.5"><span className="dot bg-slate-300"/>Em aberto {cnt.aberto}</span></div></div>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 mt-3 text-[13px] text-slate-600 tabular"><span className="inline-flex items-center gap-1.5"><span className="dot bg-green-600"/>Entregues {cnt.entregue}</span><span className="inline-flex items-center gap-1.5"><span className="dot bg-red-600"/>Com problema {cnt.problema}</span><span className="inline-flex items-center gap-1.5"><span className="dot bg-slate-300"/>Em aberto {cnt.aberto}</span>{infs.length>0&&<span className="inline-flex items-center gap-1.5"><span className="dot bg-amber-500"/>Infortúnios ocultos {infs.length}</span>}</div></div>
       {nums.length>0&&<div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 2xl:grid-cols-6 gap-2">{nums.map(n=>{const st=base.filter(f=>+f[R26]===n),ok=st.filter(f=>entStatus(f)==='entregue').length,pr=st.filter(f=>entStatus(f)==='problema').length,v=(rotas.find(r=>+r.Rota===n)||{})[VOL],sel=fR===String(n);
         return <button key={n} onClick={()=>setFR(sel?'todas':String(n))} aria-pressed={sel} className={'card text-left p-3 transition hover:border-slate-400 '+(sel?'!border-emerald-600 ring-2 ring-emerald-600/20':'')}>
           <div className="flex items-center justify-between gap-2"><span className="inline-flex items-center gap-1.5 font-semibold text-sm"><span className="dot" style={{background:routeColor(n)}}/>Rota {n}</span><span className="text-sm tabular text-slate-600">{ok}/{st.length}</span></div>
-          <div className="text-xs text-slate-500 truncate mt-0.5">{v||'Sem voluntário'}</div>
+          <div className="text-xs text-slate-500 truncate mt-0.5">{v||'Sem voluntário'}{(()=>{const k=infs.filter(o=>+o.Rota===n).length;return k?<span className="text-amber-700 font-medium"> · +{k} infortúnio{k>1?'s':''}</span>:null})()}</div>
           <div className="bar h-1.5 mt-2"><div style={{width:ok*100/st.length+'%',background:'#16a34a'}}/><div style={{width:pr*100/st.length+'%',background:'#dc2626'}}/></div></button>})}</div>}
       <div className="card">
         <div className="flex flex-wrap items-center gap-3 p-3 border-b border-slate-200">
@@ -677,9 +677,15 @@ function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit}){
               {s==='problema'&&<button className="btn btn-secondary" onClick={()=>mark(f,'aberto')}><Icon n="undo" s={15}/>Reabrir</button>}
               {s==='entregue'&&<button className="btn btn-secondary" onClick={()=>mark(f,'aberto')}><Icon n="undo" s={15}/>Desfazer</button>}</div></li>})}</ul>
         {!list.length&&<div className="p-10 text-center text-slate-500"><p className="font-semibold text-slate-700">Nada nesta lista</p><p className="text-sm mt-1">{view==='aberto'?'Todas as famílias desta seleção já tiveram baixa.':'Escolha outra situação ou rota.'}</p></div>}</div></div>
-    <aside className="card self-start"><div className="card-head"><span className="card-title">Atividade recente</span><Icon n="clock" s={16} className="text-slate-400"/></div>
+    <div className="space-y-4 self-start min-w-0"><aside className="card"><div className="card-head"><span className="card-title">Atividade recente</span><Icon n="clock" s={16} className="text-slate-400"/></div>
       {!feed.length?<p className="text-[13px] text-slate-500 p-4">As alterações da equipe aparecem aqui quando a planilha estiver conectada.</p>:
-      <ul className="divide-y divide-slate-100">{feed.map(f=><li key={f.ID} className="px-4 py-2.5 text-[13px]"><div className="flex justify-between gap-2"><b className="text-slate-800 truncate">{f['Atualizado por']||'?'}</b><span className="text-slate-500 tabular shrink-0">{String(f['Atualizado em']).slice(8,10)}/{String(f['Atualizado em']).slice(5,7)} {String(f['Atualizado em']).slice(11,16)}</span></div><div className="text-slate-600 truncate">{f[NM]} <span className="text-slate-400">→ {lbl[entStatus(f)]}</span></div></li>)}</ul>}</aside></div></div>;
+      <ul className="divide-y divide-slate-100">{feed.map(f=><li key={f.ID} className="px-4 py-2.5 text-[13px]"><div className="flex justify-between gap-2"><b className="text-slate-800 truncate">{f['Atualizado por']||'?'}</b><span className="text-slate-500 tabular shrink-0">{String(f['Atualizado em']).slice(8,10)}/{String(f['Atualizado em']).slice(5,7)} {String(f['Atualizado em']).slice(11,16)}</span></div><div className="text-slate-600 truncate">{f[NM]} <span className="text-slate-400">→ {lbl[entStatus(f)]}</span></div></li>)}</ul>}</aside>
+    {infs.length>0&&<section className="card" aria-labelledby="inf-eq"><div className="card-head"><span id="inf-eq" className="card-title">Infortúnios ocultos</span><span className="count tabular">{infs.length}</span></div>
+      <p className="text-[12px] text-slate-500 px-4 pt-2">Cestas doadas na hora a pessoas sem cadastro, registradas pelos voluntários.</p>
+      <ul className="divide-y divide-slate-100">{[...infs].sort((a,b)=>String(b['Registrado em']).localeCompare(String(a['Registrado em']))).map(o=><li key={o.ID} className="px-4 py-2.5 text-[13px]">
+        <div className="flex justify-between gap-2"><span className="inline-flex items-center gap-1.5 font-semibold text-slate-800"><span className="dot" style={{background:routeColor(+o.Rota)}}/>Rota {o.Rota}{o['Registrado por']?` · ${o['Registrado por']}`:''}</span><span className="text-slate-500 tabular shrink-0">{String(o['Registrado em']).slice(8,10)}/{String(o['Registrado em']).slice(5,7)} {String(o['Registrado em']).slice(11,16)}</span></div>
+        <div className="text-slate-600 whitespace-pre-wrap break-words">{String(o['Descrição']||'').trim()||<i className="text-slate-400">Sem informações</i>}</div></li>)}</ul></section>}
+    </div></div></div>;
 }
 
 /* ---------- Configurações ---------- */
@@ -713,6 +719,7 @@ function Equipe(){
   const [tab,setTab]=useState('painel');
   const [fams,setFams]=useState(()=>LS('cestas.fams',[]));
   const [rotas,setRotas]=useState(()=>LS('cestas.rotas',[]));
+  const [infs,setInfs]=useState(()=>LS('cestas.inf',[]));
   const [cfg,setCfgS]=useState(()=>({url:'',token:'',user:'',poll:10,ref:REF_DEFAULT,max:5,...LS('cestas.cfg',{})}));
   const [filtro,setFiltro]=useState(null),[q,setQ]=useState(''),[editing,setEditing]=useState(undefined),[showCfg,setShowCfg]=useState(false),[toast,setToast]=useState(''),[sync,setSync]=useState(''),[live,setLive]=useState(null),[fresh,setFresh]=useState({}),[expOpen,setExpOpen]=useState(false);
   /* Fila de envio guardada no aparelho: sobrevive a fechar o navegador sem internet */
@@ -781,6 +788,7 @@ function Equipe(){
     const srs=(r.rotas||[]).map(o=>({Rota:+o.Rota,[VOL]:String(o[VOL]||''),'Telefone do voluntário':normPhone(o['Telefone do voluntário'])}));
     const rs=(pend.current.rotas.size||inflight.current.rotas.size)?rRef.current:[...srs,...rRef.current.filter(l=>!srs.some(s=>s.Rota===l.Rota))];
     replaceAll(out,rs);
+    if(Array.isArray(r.infortunios)){setInfs(r.infortunios);LSset('cestas.inf',r.infortunios);}
     if(ch.length){const ids=ch.map(n=>n.ID);setFresh(x=>{const y={...x};ids.forEach(i=>y[i]=1);return y});setTimeout(()=>setFresh(x=>{const y={...x};ids.forEach(i=>delete y[i]);return y}),10000);}
     const me=(c.user||'').trim(),oth=ch.filter(n=>n['Atualizado por']&&n['Atualizado por']!==me);
     if(oth.length)flash(`${oth.slice(0,3).map(n=>`${n.ID} (${n['Atualizado por']})`).join(', ')}${oth.length>3?` e mais ${oth.length-3}`:''} atualizado(s) pela equipe`,4000);
@@ -862,7 +870,7 @@ function Equipe(){
       :tab==='painel'?<Dashboard fams={fams} rd={cfg.ref} max={cfg.max} goFilter={goFilter}/>
       :tab==='cadastro'?<Cadastro fams={fams} rd={cfg.ref} max={cfg.max} filtro={filtro} setFiltro={setFiltro} q={q} setQ={setQ} edit={edit} fresh={fresh}/>
       :tab==='mapa'?<MapTab fams={fams} rd={cfg.ref} max={cfg.max} upd={upd} rotas={rotas} flash={flash}/>
-      :tab==='entregas'?<Entregas fams={fams} rotas={rotas} rd={cfg.ref} upd={upd} user={cfg.user} fresh={fresh} edit={edit}/>
+      :tab==='entregas'?<Entregas fams={fams} rotas={rotas} rd={cfg.ref} upd={upd} user={cfg.user} fresh={fresh} edit={edit} infs={infs}/>
       :<Mensagens fams={fams} rd={cfg.ref} rotas={rotas} setRota={setRota} flash={flash} cfg={cfg}/>}
     </main>
     {editing!==undefined&&<FamModal key={editing?editing.ID:'new'} init={editing||blank(tmpId())} isNew={!editing} onSave={saveFam} onClose={()=>setEditing(undefined)} cfg={cfg} rd={cfg.ref}/>}
@@ -883,8 +891,13 @@ function Voluntario({p}){
   const [nomeTmp,setNomeTmp]=useState(null),[trocar,setTrocar]=useState(false);
   const [invalid,setInvalid]=useState(!valid),[net,setNet]=useState(null),[busy,setBusy]=useState(false),[toast,setToast]=useState('');
   const [motivoDe,setMotivoDe]=useState(null),[outro,setOutro]=useState('');
-  const dRef=useRef(dados),pRef=useRef(pend),nRef=useRef(nome),flushing=useRef(false),timer=useRef(),seq=useRef(0);
-  dRef.current=dados;pRef.current=pend;nRef.current=nome;
+  /* Infortúnios ocultos ainda não enviados: inclusões (add) e remoções (del) */
+  const [infP,setInfPS]=useState(()=>{const v=valid?LS(K+'inf',null):null;return v&&v.add&&Array.isArray(v.del)?v:{add:{},del:[]}});
+  const [infTxt,setInfTxt]=useState(()=>valid?LS(K+'infTxt',''):'');
+  const dRef=useRef(dados),pRef=useRef(pend),iRef=useRef(infP),nRef=useRef(nome),flushing=useRef(false),timer=useRef(),seq=useRef(0);
+  dRef.current=dados;pRef.current=pend;iRef.current=infP;nRef.current=nome;
+  const setInfP=x=>{iRef.current=x;setInfPS(x);LSset(K+'inf',x)};
+  const hasPend=()=>Object.keys(pRef.current).length>0||Object.keys(iRef.current.add).length>0||iRef.current.del.length>0;
   const flash=(m,ms=3500)=>{setToast(m);setTimeout(()=>setToast(''),ms)};
   const setDados=d=>{dRef.current=d;setDadosS(d);LSset(K+'dados',d)};
   const setPend=x=>{pRef.current=x;setPendS(x);LSset(K+'pend',x)};
@@ -897,31 +910,35 @@ function Voluntario({p}){
       if(!r.ok){if(r.invalid){try{localStorage.removeItem(K+'dados')}catch(e){}setInvalid(true);return}throw new Error(r.error||'erro')}
       setNet({ok:true,t:Date.now()});
       if(seq.current!==s0)return;                         // uma baixa terminou durante a leitura: a próxima leitura traz o estado novo
-      setDados({voluntario:String(r.voluntario||''),familias:(r.familias||[]).map(volNorm),t:Date.now()});
+      setDados({voluntario:String(r.voluntario||''),familias:(r.familias||[]).map(volNorm),infortunios:Array.isArray(r.infortunios)?r.infortunios:[],t:Date.now()});
     }catch(e){setNet({ok:false,t:Date.now()});if(manual)flash('Sem internet. Mostrando o que está guardado no celular.')}
     finally{if(manual)setBusy(false)}
   }
   async function flush(){
-    if(!valid||flushing.current)return;const P=pRef.current,ids=Object.keys(P);if(!ids.length)return;
+    if(!valid||flushing.current||!hasPend())return;const P=pRef.current,ids=Object.keys(P),I=iRef.current;
     flushing.current=true;
     try{
-      const r=await(await fetch(url,{method:'POST',body:JSON.stringify({action:'baixa',rota:n,k:p.k,user:nRef.current,items:ids.map(id=>({ID:id,st:P[id].st,motivo:P[id].motivo,em:P[id].em,por:P[id].por}))})})).json();
+      const r=await(await fetch(url,{method:'POST',body:JSON.stringify({action:'baixa',rota:n,k:p.k,user:nRef.current,items:ids.map(id=>({ID:id,st:P[id].st,motivo:P[id].motivo,em:P[id].em,por:P[id].por})),
+        inf:Object.entries(I.add).map(([ID,o])=>({ID,texto:o.texto,em:o.em,por:o.por})),infDel:I.del})})).json();
       if(!r.ok){if(r.invalid){setInvalid(true);flushing.current=false;return}throw new Error(r.error||'erro')}
       seq.current++;setNet({ok:true,t:Date.now()});
       const cur={...pRef.current};let fs=(dRef.current||{}).familias||[],fora=0;
       (r.results||[]).forEach(res=>{const sent=P[res.ID];if(sent&&cur[res.ID]&&cur[res.ID].t===sent.t)delete cur[res.ID];
         if(res.ok&&res.row)fs=fs.map(f=>f.ID===res.ID?volNorm(res.row):f);else if(!res.ok){fora++;fs=fs.filter(f=>f.ID!==res.ID)}});
-      setPend(cur);setDados({...(dRef.current||{voluntario:''}),familias:fs,t:Date.now()});
+      const ia={...iRef.current.add};Object.keys(I.add).forEach(id=>delete ia[id]);
+      setInfP({add:ia,del:iRef.current.del.filter(id=>!I.del.includes(id))});
+      const d0=dRef.current||{voluntario:''};
+      setPend(cur);setDados({...d0,familias:fs,infortunios:Array.isArray(r.infortunios)?r.infortunios:(d0.infortunios||[]),t:Date.now()});
       if(fora){flash(`${fora===1?'Uma família saiu':fora+' famílias saíram'} desta rota. A baixa não foi registrada.`,6000);load()}
     }catch(e){setNet({ok:false,t:Date.now()});flushing.current=false;later(navigator.onLine===false?30000:5000);return}
     flushing.current=false;
-    if(Object.keys(pRef.current).length)later(300);
+    if(hasPend())later(300);
   }
   const mark=(f,st,motivo)=>{setPend({...pRef.current,[f.ID]:{st,motivo:st==='problema'?motivo:'',em:st==='aberto'?'':nowStr(),por:nRef.current,t:Date.now()}});setMotivoDe(null);setOutro('');later(300);};
 
   useEffect(()=>{if(!valid)return;let stop=false,t;
     const tick=async()=>{if(stop)return;if(!flushing.current)await load();if(!stop)t=setTimeout(tick,(document.hidden?120:30)*1000)};
-    tick();if(Object.keys(pRef.current).length)later(500);
+    tick();if(hasPend())later(500);
     const on=()=>{later(300);load()};window.addEventListener('online',on);
     return()=>{stop=true;clearTimeout(t);clearTimeout(timer.current);window.removeEventListener('online',on)};},[]);
 
@@ -936,11 +953,19 @@ function Voluntario({p}){
 
   const fams=dados?dados.familias:[];
   const eff=f=>{const e=pend[f.ID];return e?{st:e.st,motivo:e.motivo,em:e.em,pend:true}:{st:entStatus(f),motivo:String(f['Motivo da não entrega']||''),em:String(f['Entregue em']||''),pend:false}};
-  const sts=fams.map(eff),nOk=sts.filter(s=>s.st==='entregue').length,nPr=sts.filter(s=>s.st==='problema').length,total=fams.length,pendN=Object.keys(pend).length;
+  const sts=fams.map(eff),nOk=sts.filter(s=>s.st==='entregue').length,nPr=sts.filter(s=>s.st==='problema').length,total=fams.length,pendN=Object.keys(pend).length+Object.keys(infP.add).length+infP.del.length;
+  /* infortúnios mostrados: os da planilha (menos os removidos aqui) + os ainda não enviados */
+  const infs=[...((dados&&dados.infortunios)||[]).filter(o=>!infP.del.includes(o.ID)&&!infP.add[o.ID]).map(o=>({...o,pend:false})),
+    ...Object.entries(infP.add).map(([ID,o])=>({ID,'Registrado em':o.em,'Registrado por':o.por,'Descrição':o.texto,pend:true}))]
+    .sort((a,b)=>String(a['Registrado em']).localeCompare(String(b['Registrado em'])));
+  const addInf=()=>{const id='INF-'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),texto=infTxt.trim().slice(0,500);
+    setInfP({...iRef.current,add:{...iRef.current.add,[id]:{texto,em:nowStr(),por:nRef.current}}});setInfTxt('');LSset(K+'infTxt','');flash('Infortúnio registrado');later(300);};
+  const delInf=o=>{if(!confirm('Remover este infortúnio?'))return;const I=iRef.current;
+    if(I.add[o.ID]){const a={...I.add};delete a[o.ID];setInfP({...I,add:a});}else{setInfP({...I,del:[...I.del,o.ID]});later(300);}};
   const vol=(dados&&dados.voluntario)||nome;
   const stripe={entregue:'#16a34a',problema:'#dc2626',aberto:'#cbd5e1'};
   const BIG='!min-h-[3rem] !text-base';
-  const wipeVol=()=>{if(!confirm(pendN?`${pendN} baixa(s) ainda não chegaram à planilha e serão perdidas. Apagar mesmo assim?`:'Apagar deste celular os dados desta rota?'))return;['dados','pend','nome'].forEach(x=>{try{localStorage.removeItem(K+x)}catch(e){}});location.reload()};
+  const wipeVol=()=>{if(!confirm(pendN?`${pendN} baixa(s) ainda não chegaram à planilha e serão perdidas. Apagar mesmo assim?`:'Apagar deste celular os dados desta rota?'))return;['dados','pend','nome','inf','infTxt'].forEach(x=>{try{localStorage.removeItem(K+x)}catch(e){}});location.reload()};
   return <div className="min-h-screen pb-10">
     <header className="bg-white border-b border-slate-200 sticky top-0 z-10"><div className="max-w-xl mx-auto px-4 py-3">
       <div className="flex items-center gap-3">
@@ -986,6 +1011,16 @@ function Voluntario({p}){
                   <button className="btn btn-secondary" disabled={!outro.trim()} onClick={()=>mark(f,'problema','Outro: '+outro.trim().slice(0,150))}>Salvar</button></div>
                 <button className="btn btn-ghost w-full" onClick={()=>setMotivoDe(null)}>Cancelar</button></div>}
             </div></div></li>})}</ol>
+      {dados&&<section className="card p-4 mt-5" aria-labelledby="inf-titulo">
+        <h2 id="inf-titulo" className="text-[16px] font-semibold text-slate-900 flex items-center gap-2"><Icon n="alert" s={18} className="text-amber-600"/>Infortúnio oculto</h2>
+        <p className="text-[13px] text-slate-600 mt-1">Apareceu alguém sem cadastro e foi preciso doar a cesta? Anote o que souber. Pode ficar em branco.</p>
+        <textarea className="input mt-3 !min-h-[5.5rem]" maxLength={500} value={infTxt} onChange={e=>{setInfTxt(e.target.value);LSset(K+'infTxt',e.target.value)}} aria-label="Informações do infortúnio" placeholder="Ex.: senhora com 2 crianças pequenas, perto da Rua 12. Sem telefone."/>
+        <button className="btn btn-primary w-full mt-2 !min-h-[3rem] !text-base" onClick={addInf}><Icon n="plus" s={18}/>Registrar infortúnio</button>
+        {infs.length>0&&<ul className="mt-4 divide-y divide-slate-100 border-t border-slate-100" aria-label="Infortúnios registrados nesta rota">{infs.map(o=><li key={o.ID} data-inf={o.ID} className="py-3 flex items-start gap-3">
+          <div className="min-w-0 flex-1"><div className="text-[14px] text-slate-800 whitespace-pre-wrap break-words">{String(o['Descrição']||'').trim()||<span className="italic text-slate-500">Sem informações</span>}</div>
+            <div className="text-[12px] text-slate-500 mt-0.5 tabular">{String(o['Registrado em']).slice(11,16)}{o['Registrado por']?` · ${o['Registrado por']}`:''}{o.pend&&<span className="text-amber-700 font-medium"> · aguardando envio</span>}</div></div>
+          <button className="btn btn-ghost btn-icon shrink-0" onClick={()=>delInf(o)} aria-label="Remover infortúnio" title="Remover"><Icon n="trash" s={17}/></button></li>)}</ul>}
+      </section>}
       <div className="mt-6 text-center text-[13px] text-slate-500 space-y-2">
         <div>Baixas registradas como <b className="text-slate-700">{nome}</b> · <button className="underline font-medium text-emerald-800" onClick={()=>{setNomeTmp(null);setTrocar(true)}}>trocar nome</button></div>
         <button className="underline" onClick={wipeVol}>Apagar os dados desta rota do celular</button></div>
