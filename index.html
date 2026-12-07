@@ -169,7 +169,7 @@ function addr(f){const p=[],r=String(f.Rua||'').trim();
  if(String(f.Quadra||'').trim())p.push('Quadra '+String(f.Quadra).trim());if(String(f.Lote||'').trim())p.push('Lote '+String(f.Lote).trim());
  let s=p.join(', ');if(f.Setor)s+=(s?' – ':'')+setorTxt(f.Setor);if(String(f['Complemento / referência']||'').trim())s+=` (${String(f['Complemento / referência']).trim()})`;return s||'Não informado';}
 const locLink=f=>safeUrl(f[LINK])||(hasCoord(f)?`https://maps.google.com/?q=${f[LAT]},${f[LON]}`:'Não informado');
-function buildMsg(n,stops,ref,link){const L=[`🚐 ROTA ${n}`];
+function buildMsg(n,stops,ref,link,titulo){const L=[titulo||`🚐 ROTA ${n}`];
  stops.forEach((f,i)=>{const s=stats(f,ref),g=a=>a.length?` (${a.join(' / ')})`:'';
   L.push(`📍 Família ${i+1}`,`Nome: ${f[NM]}`,`Localização: ${locLink(f)}`,`Endereço: ${addr(f)}`);
   if(s.criancas)L.push(`Nº de Crianças: ${s.criancas}`);
@@ -177,13 +177,15 @@ function buildMsg(n,stops,ref,link){const L=[`🚐 ROTA ${n}`];
   if(s.F.length)L.push(`Nº de Meninas (F): ${s.F.length}${g(s.F)}`);
   if(s.M.length)L.push(`Nº de Meninos (M): ${s.M.length}${g(s.M)}`);
   L.push(`Telefone: ${f[T]||'Não informado'}`,'');});
- if(link)L.push(`✅ Para dar baixa nas entregas, toque aqui: ${link}`);
+ if(link)L.push(titulo?`✅ Para dar baixa na entrega, toque aqui: ${link}`:`✅ Para dar baixa nas entregas, toque aqui: ${link}`);
  return L.join('\n').trim();}
 /* ---------- Modo voluntário: link da rota e resumo das crianças ---------- */
 /* O link leva só a rota, a chave da rota (HMAC no Code.gs) e o ID da implantação do Web App. Nunca o token. */
 const execId=u=>{const m=String(u||'').trim().match(/^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\/exec\/?$/);return m?m[1]:''};
 const volApi=s=>`https://script.google.com/macros/s/${s}/exec`;
 function volLink(pub,n,k,url){const s=execId(url);if(!s||!k)return '';return `${String(pub||'').split(/[?#]/)[0]}?rota=${n}&k=${encodeURIComponent(k)}&s=${s}`;}
+/* Entrega avulsa: link de uma família só, qualquer que seja a rota */
+function volLinkFam(pub,id,k,url){const s=execId(url);if(!s||!k||!id)return '';return `${String(pub||'').split(/[?#]/)[0]}?fam=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}&s=${s}`;}
 const FX_ORD=['0-2','3-5','6-9','10-12','13-17',''];
 /* [{sexo,faixa}] → "2 meninas: 3–5 e 6–9 · 1 menino: 10–12" (uma faixa por criança, para separar os presentes) */
 function kidsTxt(ks){const e=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' e '+a[a.length-1];
@@ -269,6 +271,7 @@ const IC={
   logout:['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4','M16 17l5-5-5-5','M21 12H9'],
   chevron:['M9 18l6-6-6-6'],undo:['M3 7v6h6','M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13'],
   clock:['M12 12m-10 0a10 10 0 1 0 20 0a10 10 0 1 0-20 0','M12 6v6l4 2'],
+  send:['M22 2 11 13','M22 2l-7 20-4-9-9-4 20-7z'],
 };
 const Icon=({n,s=18,className=''})=><svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">{IC[n].map((d,i)=><path key={i} d={d}/>)}</svg>;
 
@@ -579,42 +582,67 @@ function MapTab({fams,rd:ref,max,upd,rotas,flash}){
 }
 
 /* ---------- Mensagem para o voluntário ---------- */
-/* Chaves das rotas ficam só na memória desta aba (nunca no localStorage) */
+/* Chaves das rotas e das famílias ficam só na memória desta aba (nunca no localStorage) */
 const KEYS_MEM={};
+/* Entrega avulsa: voluntário e telefone digitados ficam na memória enquanto a aba estiver aberta */
+const AVULSA_MEM={vol:'',tel:''};
 async function copyTxt(s){try{await navigator.clipboard.writeText(s)}catch(e){const t=document.createElement('textarea');t.value=s;document.body.appendChild(t);t.select();document.execCommand('copy');t.remove()}}
-function Mensagens({fams,rd:ref,rotas,setRota,flash,cfg}){
+function Mensagens({fams,rd:ref,rotas,setRota,flash,cfg,famInit}){
   const nums=[...new Set([...fams.filter(isActive).map(f=>f[R26]).filter(x=>x!==''),...rotas.map(r=>r.Rota)])].sort((a,b)=>a-b);
+  const [modo,setModo]=useState(famInit?'fam':'rota');
   const [n,setN]=useState(nums[0]??'');
+  const [famId,setFamId]=useState(famInit?famInit.id:'');
+  const [volA,setVolA]=useState(AVULSA_MEM.vol),[telA,setTelA]=useState(AVULSA_MEM.tel);
+  useEffect(()=>{if(famInit){setModo('fam');setFamId(famInit.id)}},[famInit]);
+  useEffect(()=>{AVULSA_MEM.vol=volA;AVULSA_MEM.tel=telA},[volA,telA]);
   const kk=cfg.url+'|'+cfg.token,[ch,setCh]=useState(()=>KEYS_MEM[kk]||null),[chErr,setChErr]=useState('');
-  useEffect(()=>{if(!execId(cfg.url))return;if(KEYS_MEM[kk]){setCh(KEYS_MEM[kk]);return}let vivo=true;setCh(null);
-    api(cfg,'chaves').then(r=>{if(!r.ok)throw new Error(r.error||'resposta inválida');KEYS_MEM[kk]=r.chaves;if(vivo){setCh(r.chaves);setChErr('')}}).catch(e=>{if(vivo)setChErr(e.message)});
-    return()=>{vivo=false}},[kk,n]);
+  useEffect(()=>{if(!execId(cfg.url))return;const c=KEYS_MEM[kk];
+    if(c&&!(modo==='fam'&&famId&&!isTmp(famId)&&!(c.familias||{})[famId])){setCh(c);return}   // família nova: busca as chaves de novo
+    let vivo=true;if(!c)setCh(null);
+    api(cfg,'chaves').then(r=>{if(!r.ok)throw new Error(r.error||'resposta inválida');const v={rotas:r.chaves||{},familias:r.familias||{}};KEYS_MEM[kk]=v;if(vivo){setCh(v);setChErr('')}}).catch(e=>{if(vivo)setChErr(e.message)});
+    return()=>{vivo=false}},[kk,n,modo,famId]);
   const pub=String(cfg.pub||'').trim()||location.origin+location.pathname;
-  const link=n!==''&&ch&&ch[+n]?volLink(pub,+n,ch[+n],cfg.url):'';
-  const stops=n===''?[]:routeStops(fams,n),r=rotas.find(x=>+x.Rota===+n)||{},msg=n===''?'':buildMsg(n,stops,ref,link);
-  const tel=digits(r['Telefone do voluntário']);
+  const ativas=useMemo(()=>fams.filter(isActive).sort((a,b)=>String(a[NM]).localeCompare(String(b[NM]),'pt-BR')),[fams]);
+  const fam=modo==='fam'?fams.find(f=>f.ID===famId):null;
+  let link,stops,msg,tel,vol,setVol,setTel,alvoOk;
+  if(modo==='rota'){
+    const r=rotas.find(x=>+x.Rota===+n)||{};
+    link=n!==''&&ch&&ch.rotas[+n]?volLink(pub,+n,ch.rotas[+n],cfg.url):'';
+    stops=n===''?[]:routeStops(fams,n);msg=n===''?'':buildMsg(n,stops,ref,link);
+    vol=r[VOL]||'';tel=digits(r['Telefone do voluntário']);alvoOk=n!=='';
+    setVol=v=>setRota(n,VOL,v);setTel=v=>setRota(n,'Telefone do voluntário',v);
+  }else{
+    link=fam&&ch&&(ch.familias||{})[fam.ID]?volLinkFam(pub,fam.ID,ch.familias[fam.ID],cfg.url):'';
+    stops=fam?[fam]:[];msg=fam?buildMsg('',stops,ref,link,'🚐 ENTREGA AVULSA'):'';
+    vol=volA;tel=telA;alvoOk=!!fam;setVol=setVolA;setTel=setTelA;
+  }
+  const outraRota=fam&&fam[R26]!==''?{n:fam[R26],v:(rotas.find(x=>+x.Rota===+fam[R26])||{})[VOL]||''}:null;
   const copy=async()=>{await copyTxt(msg);flash('Mensagem copiada')};
-  const copyLink=async()=>{await copyTxt(link);flash('Link da rota copiado')};
+  const copyLink=async()=>{await copyTxt(link);flash(modo==='fam'?'Link da família copiado':'Link da rota copiado')};
   const semLoc=stops.some(f=>!phoneOk(f)||!hasCoord(f)&&!safeUrl(f[LINK])),semSexo=stops.some(f=>deps(f,ref).some(d=>!d.sexo||d.age===null));
   return <div>
-    <PageHead title="Mensagem para o voluntário" sub="Escolha a rota, confira o texto e envie pelo WhatsApp."/>
+    <PageHead title="Mensagem para o voluntário" sub="Envie uma rota inteira ou só uma família, confira o texto e mande pelo WhatsApp."/>
     <div className="grid lg:grid-cols-[360px_1fr] gap-4">
     <div className="card p-5 space-y-4 self-start">
-      <Fld l="Rota"><select className="input" value={n} onChange={e=>setN(e.target.value)}><option value="">Selecione…</option>{nums.map(x=><option key={x} value={x}>Rota {x}</option>)}</select></Fld>
-      <Fld l="Voluntário / carro"><input className="input" disabled={n===''} value={r[VOL]||''} onChange={e=>setRota(n,VOL,e.target.value)} placeholder="Nome de quem vai entregar"/></Fld>
-      <Fld l="Telefone do voluntário"><input className="input tabular" inputMode="tel" disabled={n===''} value={maskTel(r['Telefone do voluntário'])} onChange={e=>setRota(n,'Telefone do voluntário',normPhone(e.target.value).slice(0,11))} placeholder="(62) 99999-9999"/></Fld>
+      <div className="seg w-full" role="group" aria-label="O que enviar"><button className="flex-1 justify-center" aria-pressed={modo==='rota'} onClick={()=>setModo('rota')}><Icon n="route" s={15}/>Rota</button><button className="flex-1 justify-center" aria-pressed={modo==='fam'} onClick={()=>setModo('fam')}><Icon n="users" s={15}/>Uma família</button></div>
+      {modo==='rota'?<Fld l="Rota"><select className="input" value={n} onChange={e=>setN(e.target.value)}><option value="">Selecione…</option>{nums.map(x=><option key={x} value={x}>Rota {x}</option>)}</select></Fld>
+        :<Fld l="Família" hint="Entrega avulsa: só esta família, qualquer que seja a rota."><select className="input" value={famId} onChange={e=>setFamId(e.target.value)}><option value="">Selecione…</option>{ativas.map(f=><option key={f.ID} value={f.ID}>{f[NM]||'Sem nome'} · {idLabel(f.ID)}{f[R26]!==''?` · Rota ${f[R26]}`:''}</option>)}</select></Fld>}
+      <Fld l={modo==='rota'?'Voluntário / carro':'Voluntário'}><input className="input" disabled={!alvoOk} value={vol} onChange={e=>setVol(e.target.value)} placeholder="Nome de quem vai entregar"/></Fld>
+      <Fld l="Telefone do voluntário"><input className="input tabular" inputMode="tel" disabled={!alvoOk} value={maskTel(tel)} onChange={e=>setTel(normPhone(e.target.value).slice(0,11))} placeholder="(62) 99999-9999"/></Fld>
       <div className="flex flex-col sm:flex-row lg:flex-col gap-2"><a className="btn btn-whats" aria-disabled={!msg} target="_blank" rel="noreferrer" href={`https://wa.me/${tel.length===11?'55'+tel:''}?text=${encodeURIComponent(msg)}`}><Icon n="msg" s={16}/>{tel.length===11?'Enviar ao voluntário':'Abrir no WhatsApp'}</a>
         <button className="btn btn-secondary" disabled={!msg} onClick={copy}><Icon n="copy" s={16}/>Copiar mensagem</button>
-        <button className="btn btn-secondary" disabled={!link} onClick={copyLink}><Icon n="external" s={16}/>Copiar link da rota</button></div>
-      {n!==''&&!cfg.url&&<Note tone="info" icon="info">Conecte a planilha (Configurações) para incluir na mensagem o link em que o voluntário dá baixa nas entregas.</Note>}
-      {n!==''&&cfg.url&&!execId(cfg.url)&&<Note>O link do voluntário só funciona com a URL do Web App no formato https://script.google.com/macros/s/…/exec.</Note>}
-      {n!==''&&execId(cfg.url)&&!link&&chErr&&<Note tone="bad">Não foi possível gerar o link da rota: {chErr}</Note>}
-      {n!==''&&tel.length!==11&&<Note tone="info" icon="info">Informe o telefone do voluntário (11 dígitos) para enviar direto para ele.</Note>}
-      {semLoc&&<Note tone="bad">Há famílias nesta rota com telefone inválido ou sem localização.</Note>}
+        <button className="btn btn-secondary" disabled={!link} onClick={copyLink}><Icon n="external" s={16}/>{modo==='fam'?'Copiar link da família':'Copiar link da rota'}</button></div>
+      {alvoOk&&!cfg.url&&<Note tone="info" icon="info">Conecte a planilha (Configurações) para incluir na mensagem o link em que o voluntário dá baixa.</Note>}
+      {alvoOk&&cfg.url&&!execId(cfg.url)&&<Note>O link do voluntário só funciona com a URL do Web App no formato https://script.google.com/macros/s/…/exec.</Note>}
+      {alvoOk&&execId(cfg.url)&&!link&&chErr&&<Note tone="bad">Não foi possível gerar o link: {chErr}</Note>}
+      {fam&&isTmp(fam.ID)&&<Note>Esta família ainda não chegou à planilha. O link fica disponível quando ela for salva.</Note>}
+      {alvoOk&&tel.length!==11&&<Note tone="info" icon="info">Informe o telefone do voluntário (11 dígitos) para enviar direto para ele.</Note>}
+      {outraRota&&<Note tone="info" icon="info">Esta família também está na Rota {outraRota.n}{outraRota.v?` (${outraRota.v})`:''}. Quem fizer a entrega primeiro dá a baixa, e ela aparece para os dois.</Note>}
+      {semLoc&&<Note tone="bad">{modo==='fam'?'Esta família está com telefone inválido ou sem localização.':'Há famílias nesta rota com telefone inválido ou sem localização.'}</Note>}
       {stops.length>0&&semSexo&&<Note>Crianças sem sexo ou nascimento não entram nas contagens de meninos e meninas.</Note>}</div>
     <div className="card flex flex-col">
-      <div className="card-head"><span className="card-title">Pré-visualização</span>{n!==''&&<span className="text-sm text-slate-500 tabular">{pl(stops.length,'família','famílias')}</span>}</div>
-      <div className="p-4 sm:p-6 bg-[#efeae2] rounded-b-[10px] flex-1">{msg?<div className="max-w-xl bg-white rounded-lg shadow-sm p-4 whitespace-pre-wrap text-[14.5px] leading-relaxed text-slate-800 break-words">{msg}</div>:<p className="text-sm text-slate-600">Selecione uma rota com famílias atribuídas.</p>}</div></div>
+      <div className="card-head"><span className="card-title">Pré-visualização</span>{alvoOk&&<span className="text-sm text-slate-500 tabular">{pl(stops.length,'família','famílias')}</span>}</div>
+      <div className="p-4 sm:p-6 bg-[#efeae2] rounded-b-[10px] flex-1">{msg?<div className="max-w-xl bg-white rounded-lg shadow-sm p-4 whitespace-pre-wrap text-[14.5px] leading-relaxed text-slate-800 break-words">{msg}</div>:<p className="text-sm text-slate-600">{modo==='fam'?'Selecione a família.':'Selecione uma rota com famílias atribuídas.'}</p>}</div></div>
     </div></div>;
 }
 
@@ -626,7 +654,7 @@ const CMP_COLS=COLS.filter(k=>k!==VOL);
 const nowStr=()=>{const d=new Date(),p=n=>String(n).padStart(2,'0');return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`};
 
 /* ---------- Entregas (acompanhamento ao vivo) ---------- */
-function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit,infs=[]}){
+function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit,infs=[],enviarFam}){
   const [view,setView]=useState('aberto'),[fR,setFR]=useState('todas'),[q,setQ]=useState('');
   const base=useMemo(()=>fams.filter(f=>isActive(f)&&f[R26]!==''),[fams]);
   const cnt={entregue:0,problema:0,aberto:0};base.forEach(f=>cnt[entStatus(f)]++);
@@ -670,6 +698,7 @@ function Entregas({fams,rotas,rd:ref,upd,user,fresh,edit,infs=[]}){
               {phoneOk(f)&&<a className="btn btn-ghost btn-icon" target="_blank" rel="noreferrer" href={`https://wa.me/55${f[T]}`} aria-label="WhatsApp da família" title="WhatsApp"><Icon n="msg" s={17}/></a>}
               {mapa==='Não informado'&&<span className="btn-icon" aria-hidden="true"/>}
               {mapa!=='Não informado'&&<a className="btn btn-ghost btn-icon" target="_blank" rel="noreferrer" href={mapa} aria-label="Abrir no mapa" title="Mapa"><Icon n="pin" s={17}/></a>}
+              {enviarFam&&<button className="btn btn-ghost btn-icon" onClick={()=>enviarFam(f.ID)} aria-label="Enviar só esta família a um voluntário" title="Enviar só esta família"><Icon n="send" s={17}/></button>}
               <button className="btn btn-ghost btn-icon" onClick={()=>edit(f)} aria-label="Editar cadastro" title="Editar"><Icon n="edit" s={17}/></button></div>
             <div className="flex items-center justify-end gap-2 w-full sm:w-[330px] shrink-0">
               {s!=='entregue'&&<button className="btn btn-primary flex-1 sm:flex-none" onClick={()=>mark(f,'entregue')}><Icon n="check" s={16}/>Entregue</button>}
@@ -720,6 +749,7 @@ function Equipe(){
   const [fams,setFams]=useState(()=>LS('cestas.fams',[]));
   const [rotas,setRotas]=useState(()=>LS('cestas.rotas',[]));
   const [infs,setInfs]=useState(()=>LS('cestas.inf',[]));
+  const [famInit,setFamInit]=useState(null);
   const [cfg,setCfgS]=useState(()=>({url:'',token:'',user:'',poll:10,ref:REF_DEFAULT,max:5,...LS('cestas.cfg',{})}));
   const [filtro,setFiltro]=useState(null),[q,setQ]=useState(''),[editing,setEditing]=useState(undefined),[showCfg,setShowCfg]=useState(false),[toast,setToast]=useState(''),[sync,setSync]=useState(''),[live,setLive]=useState(null),[fresh,setFresh]=useState({}),[expOpen,setExpOpen]=useState(false);
   /* Fila de envio guardada no aparelho: sobrevive a fechar o navegador sem internet */
@@ -858,7 +888,7 @@ function Equipe(){
           <div className="relative"><button className="btn btn-secondary btn-sm" onClick={()=>setExpOpen(!expOpen)} aria-expanded={expOpen} title="Exportar"><Icon n="download" s={15}/><span className="hidden md:inline">Exportar</span></button>
             {expOpen&&<><div className="fixed inset-0 z-10" onClick={()=>setExpOpen(false)}/><div className="absolute right-0 mt-1 w-48 card p-1 z-20 shadow-lg"><button className="list-btn text-sm" onClick={()=>exportFile('xlsx')}>Planilha Excel (.xlsx)</button><button className="list-btn text-sm" onClick={()=>exportFile('csv')}>Texto CSV (.csv)</button></div></>}</div>
           <button className="btn btn-ghost btn-icon" title="Configurações" aria-label="Configurações" onClick={()=>setShowCfg(true)}><Icon n="settings" s={19}/></button></div>
-        <nav className="tabs -mb-px" aria-label="Seções">{tabs.map(([k,l,ic])=><button key={k} className="tab" aria-current={tab===k?'page':undefined} onClick={()=>setTab(k)}><Icon n={ic} s={17}/>{l}</button>)}</nav>
+        <nav className="tabs -mb-px" aria-label="Seções">{tabs.map(([k,l,ic])=><button key={k} className="tab" aria-current={tab===k?'page':undefined} onClick={()=>{setTab(k);setFamInit(null)}}><Icon n={ic} s={17}/>{l}</button>)}</nav>
       </div></header>
     <main className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6">
       {!fams.length&&tab!=='mapa'?<div className="card max-w-xl mx-auto mt-8 p-8 text-center">
@@ -870,8 +900,8 @@ function Equipe(){
       :tab==='painel'?<Dashboard fams={fams} rd={cfg.ref} max={cfg.max} goFilter={goFilter}/>
       :tab==='cadastro'?<Cadastro fams={fams} rd={cfg.ref} max={cfg.max} filtro={filtro} setFiltro={setFiltro} q={q} setQ={setQ} edit={edit} fresh={fresh}/>
       :tab==='mapa'?<MapTab fams={fams} rd={cfg.ref} max={cfg.max} upd={upd} rotas={rotas} flash={flash}/>
-      :tab==='entregas'?<Entregas fams={fams} rotas={rotas} rd={cfg.ref} upd={upd} user={cfg.user} fresh={fresh} edit={edit} infs={infs}/>
-      :<Mensagens fams={fams} rd={cfg.ref} rotas={rotas} setRota={setRota} flash={flash} cfg={cfg}/>}
+      :tab==='entregas'?<Entregas fams={fams} rotas={rotas} rd={cfg.ref} upd={upd} user={cfg.user} fresh={fresh} edit={edit} infs={infs} enviarFam={id=>{setFamInit({id,t:Date.now()});setTab('msg')}}/>
+      :<Mensagens fams={fams} rd={cfg.ref} rotas={rotas} setRota={setRota} flash={flash} cfg={cfg} famInit={famInit}/>}
     </main>
     {editing!==undefined&&<FamModal key={editing?editing.ID:'new'} init={editing||blank(tmpId())} isNew={!editing} onSave={saveFam} onClose={()=>setEditing(undefined)} cfg={cfg} rd={cfg.ref}/>}
     {showCfg&&<Config cfg={cfg} setCfg={setCfg} onClose={()=>setShowCfg(false)} load={loadSheet} syncNow={syncNow} wipe={wipe} pendN={pendN}/>}
@@ -883,8 +913,11 @@ function Equipe(){
 /* Usa só a chave da rota (nunca o token) e guarda tudo em cestas.vol.N.* (separado dos dados da equipe) */
 const volNorm=f=>{const n=v=>{const x=parseFloat(String(v??'').replace(',','.'));return isNaN(x)?'':x};return{...f,[T]:normPhone(f[T]),[LAT]:n(f[LAT]),[LON]:n(f[LON]),criancas:Array.isArray(f.criancas)?f.criancas:[]}};
 function Voluntario({p}){
-  const n=/^[1-9]\d{0,2}$/.test(p.rota||'')?+p.rota:0,valid=!!(n&&/^[\w-]{8,64}$/.test(p.k||'')&&/^[\w-]{10,200}$/.test(p.s||''));
-  const K='cestas.vol.'+n+'.',url=valid?volApi(p.s):'';
+  /* fam = entrega avulsa (link de uma família só); senão, link da rota n */
+  const fam=/^[A-Za-z0-9_-]{1,20}$/.test(p.fam||'')?p.fam:'',n=!p.fam&&/^[1-9]\d{0,2}$/.test(p.rota||'')?+p.rota:0;
+  const valid=!!((fam||n)&&/^[\w-]{8,64}$/.test(p.k||'')&&/^[\w-]{10,200}$/.test(p.s||''));
+  const K=fam?'cestas.vol.f.'+fam+'.':'cestas.vol.'+n+'.',url=valid?volApi(p.s):'',alvo=fam?{fam}:{rota:n};
+  const titulo=fam?'Entrega avulsa':'Rota '+n;
   const [dados,setDadosS]=useState(()=>valid?LS(K+'dados',null):null);
   const [pend,setPendS]=useState(()=>valid?LS(K+'pend',{}):{});
   const [nome,setNomeS]=useState(()=>valid?LS(K+'nome',''):'');
@@ -906,7 +939,7 @@ function Voluntario({p}){
 
   async function load(manual){
     if(!valid)return;const s0=seq.current;if(manual)setBusy(true);
-    try{const r=await(await fetch(url+'?'+new URLSearchParams({action:'rota',rota:String(n),k:p.k}))).json();
+    try{const r=await(await fetch(url+'?'+new URLSearchParams({action:'rota',...alvo,k:p.k}))).json();
       if(!r.ok){if(r.invalid){try{localStorage.removeItem(K+'dados')}catch(e){}setInvalid(true);return}throw new Error(r.error||'erro')}
       setNet({ok:true,t:Date.now()});
       if(seq.current!==s0)return;                         // uma baixa terminou durante a leitura: a próxima leitura traz o estado novo
@@ -918,7 +951,7 @@ function Voluntario({p}){
     if(!valid||flushing.current||!hasPend())return;const P=pRef.current,ids=Object.keys(P),I=iRef.current;
     flushing.current=true;
     try{
-      const r=await(await fetch(url,{method:'POST',body:JSON.stringify({action:'baixa',rota:n,k:p.k,user:nRef.current,items:ids.map(id=>({ID:id,st:P[id].st,motivo:P[id].motivo,em:P[id].em,por:P[id].por})),
+      const r=await(await fetch(url,{method:'POST',body:JSON.stringify({action:'baixa',...alvo,k:p.k,user:nRef.current,items:ids.map(id=>({ID:id,st:P[id].st,motivo:P[id].motivo,em:P[id].em,por:P[id].por})),
         inf:Object.entries(I.add).map(([ID,o])=>({ID,texto:o.texto,em:o.em,por:o.por})),infDel:I.del})})).json();
       if(!r.ok){if(r.invalid){setInvalid(true);flushing.current=false;return}throw new Error(r.error||'erro')}
       seq.current++;setNet({ok:true,t:Date.now()});
@@ -929,7 +962,7 @@ function Voluntario({p}){
       setInfP({add:ia,del:iRef.current.del.filter(id=>!I.del.includes(id))});
       const d0=dRef.current||{voluntario:''};
       setPend(cur);setDados({...d0,familias:fs,infortunios:Array.isArray(r.infortunios)?r.infortunios:(d0.infortunios||[]),t:Date.now()});
-      if(fora){flash(`${fora===1?'Uma família saiu':fora+' famílias saíram'} desta rota. A baixa não foi registrada.`,6000);load()}
+      if(fora){flash(fam?'Esta família saiu da lista de entregas. A baixa não foi registrada.':`${fora===1?'Uma família saiu':fora+' famílias saíram'} desta rota. A baixa não foi registrada.`,6000);load()}
     }catch(e){setNet({ok:false,t:Date.now()});flushing.current=false;later(navigator.onLine===false?30000:5000);return}
     flushing.current=false;
     if(hasPend())later(300);
@@ -947,7 +980,7 @@ function Voluntario({p}){
     <h1 className="text-lg font-semibold mt-4">Link inválido</h1><p className="text-slate-600 text-sm mt-1">Confira se o link foi copiado inteiro ou peça um novo à equipe do Posto.</p></div></Center>;
   const nomeVal=nomeTmp??(trocar?nome:(dados&&dados.voluntario)||'');
   if(!nome||trocar)return <div className="min-h-screen flex items-center justify-center p-5"><form className="card max-w-sm w-full p-6 space-y-4" onSubmit={e=>{e.preventDefault();const v=nomeVal.trim();if(v){setNome(v.slice(0,60));setTrocar(false);setNomeTmp(null)}}}>
-    <div><div className="eyebrow">Rota {n} · Cestas de Natal</div><h1 className="text-xl font-semibold mt-1">Seu nome</h1><p className="text-sm text-slate-600 mt-1">Aparece para a equipe em cada entrega que você marcar.</p></div>
+    <div><div className="eyebrow">{titulo} · Cestas de Natal</div><h1 className="text-xl font-semibold mt-1">Seu nome</h1><p className="text-sm text-slate-600 mt-1">Aparece para a equipe em cada entrega que você marcar.</p></div>
     <input className="input !text-lg !min-h-[3rem]" autoFocus value={nomeVal} onChange={e=>setNomeTmp(e.target.value)} placeholder="Nome de quem vai entregar" aria-label="Seu nome" autoComplete="name"/>
     <button className="btn btn-primary w-full !min-h-[3rem] !text-base" disabled={!nomeVal.trim()}>{trocar?'Salvar':'Começar'}</button></form></div>;
 
@@ -965,12 +998,12 @@ function Voluntario({p}){
   const vol=(dados&&dados.voluntario)||nome;
   const stripe={entregue:'#16a34a',problema:'#dc2626',aberto:'#cbd5e1'};
   const BIG='!min-h-[3rem] !text-base';
-  const wipeVol=()=>{if(!confirm(pendN?`${pendN} baixa(s) ainda não chegaram à planilha e serão perdidas. Apagar mesmo assim?`:'Apagar deste celular os dados desta rota?'))return;['dados','pend','nome','inf','infTxt'].forEach(x=>{try{localStorage.removeItem(K+x)}catch(e){}});location.reload()};
+  const wipeVol=()=>{if(!confirm(pendN?`${pendN} baixa(s) ainda não chegaram à planilha e serão perdidas. Apagar mesmo assim?`:`Apagar deste celular os dados ${fam?'desta entrega':'desta rota'}?`))return;['dados','pend','nome','inf','infTxt'].forEach(x=>{try{localStorage.removeItem(K+x)}catch(e){}});location.reload()};
   return <div className="min-h-screen pb-10">
     <header className="bg-white border-b border-slate-200 sticky top-0 z-10"><div className="max-w-xl mx-auto px-4 py-3">
       <div className="flex items-center gap-3">
         <div className="w-9 h-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center shrink-0"><Icon n="gift" s={20}/></div>
-        <div className="min-w-0 mr-auto"><h1 className="font-semibold text-slate-900 leading-tight truncate">Rota {n}{vol?` · ${vol}`:''}</h1><div className="text-[13px] text-slate-500 leading-tight">Cestas de Natal 2026</div></div>
+        <div className="min-w-0 mr-auto"><h1 className="font-semibold text-slate-900 leading-tight truncate">{titulo}{vol?` · ${vol}`:''}</h1><div className="text-[13px] text-slate-500 leading-tight">Cestas de Natal 2026</div></div>
         <button className="btn btn-secondary" onClick={()=>{load(true);if(pendN)later(0)}} disabled={busy}><Icon n="refresh" s={16}/>Atualizar</button></div>
       <div className="mt-3 flex items-baseline justify-between gap-2"><div className="text-[15px] font-semibold tabular" role="status">{nOk} de {total} entregues</div>{nPr>0&&<span className="text-[13px] text-red-700 font-medium tabular">{pl(nPr,'não entregue','não entregues')}</span>}</div>
       <div className="bar h-2.5 mt-1.5" role="progressbar" aria-label="Entregas da rota" aria-valuemin={0} aria-valuemax={total} aria-valuenow={nOk}><div style={{width:pct(nOk,total)+'%',background:'#16a34a'}}/><div style={{width:(total?nPr*100/total:0)+'%',background:'#dc2626'}}/></div>
@@ -978,7 +1011,7 @@ function Voluntario({p}){
     </div></header>
     <main className="max-w-xl mx-auto px-3 py-4">
       {!dados&&<div className="card p-6 text-center text-slate-600">{net&&!net.ok?'Sem internet. Abra o link de novo quando tiver sinal.':'Carregando a rota…'}</div>}
-      {dados&&!total&&<div className="card p-6 text-center text-slate-600">Nenhuma família nesta rota no momento.</div>}
+      {dados&&!total&&<div className="card p-6 text-center text-slate-600">{fam?'Esta família não está mais na lista de entregas. Fale com a equipe do Posto.':'Nenhuma família nesta rota no momento.'}</div>}
       <ol className="space-y-3">{fams.map((f,i)=>{const e=sts[i],kids=f.criancas,nomes=kids.map(k=>k.nome).filter(Boolean).join(', '),obs=String(f['Observações']||'').trim();
         const mapa=hasCoord(f)?`https://www.google.com/maps/search/?api=1&query=${f[LAT]},${f[LON]}`:safeUrl(f[LINK]),tel=phoneOk(f)?f[T]:'';
         return <li key={f.ID} className="card overflow-hidden flex" data-id={f.ID}>
@@ -1011,7 +1044,7 @@ function Voluntario({p}){
                   <button className="btn btn-secondary" disabled={!outro.trim()} onClick={()=>mark(f,'problema','Outro: '+outro.trim().slice(0,150))}>Salvar</button></div>
                 <button className="btn btn-ghost w-full" onClick={()=>setMotivoDe(null)}>Cancelar</button></div>}
             </div></div></li>})}</ol>
-      {dados&&<section className="card p-4 mt-5" aria-labelledby="inf-titulo">
+      {dados&&!fam&&<section className="card p-4 mt-5" aria-labelledby="inf-titulo">
         <h2 id="inf-titulo" className="text-[16px] font-semibold text-slate-900 flex items-center gap-2"><Icon n="alert" s={18} className="text-amber-600"/>Infortúnio oculto</h2>
         <p className="text-[13px] text-slate-600 mt-1">Apareceu alguém sem cadastro e foi preciso doar a cesta? Anote o que souber. Pode ficar em branco.</p>
         <textarea className="input mt-3 !min-h-[5.5rem]" maxLength={500} value={infTxt} onChange={e=>{setInfTxt(e.target.value);LSset(K+'infTxt',e.target.value)}} aria-label="Informações do infortúnio" placeholder="Ex.: senhora com 2 crianças pequenas, perto da Rua 12. Sem telefone."/>
@@ -1023,14 +1056,14 @@ function Voluntario({p}){
       </section>}
       <div className="mt-6 text-center text-[13px] text-slate-500 space-y-2">
         <div>Baixas registradas como <b className="text-slate-700">{nome}</b> · <button className="underline font-medium text-emerald-800" onClick={()=>{setNomeTmp(null);setTrocar(true)}}>trocar nome</button></div>
-        <button className="underline" onClick={wipeVol}>Apagar os dados desta rota do celular</button></div>
+        <button className="underline" onClick={wipeVol}>Apagar os dados {fam?'desta entrega':'desta rota'} do celular</button></div>
     </main>
     {toast&&<div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[3000] max-w-[92vw] flex items-center gap-2 bg-slate-900 text-white pl-3 pr-4 py-2.5 rounded-lg shadow-lg text-sm" role="status"><Icon n="info" s={16} className="text-emerald-300 shrink-0"/>{toast}</div>}
   </div>;
 }
 
-/* Com ?rota=N&k=… abre o modo voluntário; sem eles, o app da equipe */
-const VOLP=(()=>{const q=new URLSearchParams(location.search);return q.has('rota')||q.has('k')?{rota:q.get('rota')||'',k:q.get('k')||'',s:q.get('s')||''}:null})();
+/* Com ?rota=N&k=… (rota) ou ?fam=ID&k=… (entrega avulsa) abre o modo voluntário; sem eles, o app da equipe */
+const VOLP=(()=>{const q=new URLSearchParams(location.search);return q.has('rota')||q.has('fam')||q.has('k')?{rota:q.get('rota')||'',fam:q.get('fam')||'',k:q.get('k')||'',s:q.get('s')||''}:null})();
 function App(){return VOLP?<Voluntario p={VOLP}/>:<Equipe/>;}
 ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
 
