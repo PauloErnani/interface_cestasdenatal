@@ -17,7 +17,9 @@ const CFG = {
   // Cada rota recebe a chave HMAC-SHA256(SEGREDO, "rota:N"). Trocar o SEGREDO invalida todos os links já enviados.
   SEGREDO: '',
   // Data de referência para calcular a faixa dos kits no modo voluntário
-  REF: '2026-12-24'
+  REF: '2026-12-24',
+  // Aba criada automaticamente (no fim da planilha) para os "infortúnios ocultos" registrados pelos voluntários
+  INFORT: 'Infortúnios 2026'
 };
 
 // Colunas que o app pode gravar. Células com fórmula são sempre preservadas.
@@ -47,7 +49,10 @@ function handle_(p) {
       if (!n) return { ok: false, invalid: true, error: 'Link inválido' };
       if (p.action === 'rota') return Object.assign({ ok: true }, rota_(n));
       const lock = LockService.getScriptLock(); lock.waitLock(20000);
-      try { return baixa_(n, Array.isArray(p.items) ? p.items : [], String(p.user || '').trim().slice(0, 60)); } finally { lock.releaseLock(); }
+      try {
+        const arr = x => Array.isArray(x) ? x : [];
+        return baixa_(n, arr(p.items), String(p.user || '').trim().slice(0, 60), arr(p.inf), arr(p.infDel));
+      } finally { lock.releaseLock(); }
     }
     if (!CFG.TOKEN) return { ok: false, error: 'Defina o TOKEN no Code.gs antes de usar o app' };
     if (p.token !== CFG.TOKEN) return { ok: false, error: 'Token inválido' };
@@ -55,7 +60,7 @@ function handle_(p) {
       case 'ping': return { ok: true };
       case 'chaves': return { ok: true, chaves: chaves_() };
       case 'rev': return { ok: true, rev: rev_() };
-      case 'read': return { ok: true, rev: rev_(), cadastro: readCadastro_(), rotas: readRotas_() };
+      case 'read': return { ok: true, rev: rev_(), cadastro: readCadastro_(), rotas: readRotas_(), infortunios: readInf_(0) };
       case 'expand': return Object.assign({ ok: true }, expand_(p.url));
       case 'patch': {
         const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -256,14 +261,14 @@ function rota_(n) {
     .sort((a, b) => ((+a['Ordem na rota'] || 999) - (+b['Ordem na rota'] || 999)) || String(a.ID).localeCompare(String(b.ID)));
   let vol = '';
   try { const r = readRotas_().find(o => +o.Rota === n); if (r) vol = String(r['Voluntário / carro'] || '').trim(); } catch (e) {}
-  return { rota: n, voluntario: vol, familias: fams, rev: rev_() };
+  return { rota: n, voluntario: vol, familias: fams, infortunios: readInf_(n).map(slimInf_), rev: rev_() };
 }
 
 /**
  * items: [{ID, st: 'entregue'|'problema'|'aberto', motivo, em: 'yyyy-MM-dd HH:mm:ss' (hora da baixa no celular), por}]
  * Grava só as colunas da entrega e da auditoria, e só de famílias que estão na rota agora.
  */
-function baixa_(n, items, user) {
+function baixa_(n, items, user, inf, infDel) {
   const sh = SpreadsheetApp.getActive().getSheetByName(CFG.CADASTRO);
   const h = ensureCols_(sh, header_(sh, 'ID')), lc = h.names.length, idCol = h.names.indexOf('ID');
   const nRows = sh.getLastRow() - h.row, data = nRows > 0 ? sh.getRange(h.row + 1, 1, nRows, lc).getValues() : [];
@@ -280,9 +285,9 @@ function baixa_(n, items, user) {
     if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(em) || em > now) em = now;
     const set = {
       'Entregue 2026': st === 'entregue' ? 'Sim' : 'Não',
-      'Motivo da não entrega': st === 'problema' ? (String(it.motivo || '').trim().slice(0, 200) || 'Outro') : '',
+      'Motivo da não entrega': st === 'problema' ? txt_(String(it.motivo || '').trim().slice(0, 200) || 'Outro') : '',
       'Entregue em': st === 'entregue' ? em : '',
-      'Baixa por': st === 'aberto' ? '' : por
+      'Baixa por': st === 'aberto' ? '' : txt_(por)
     };
     const r = h.row + 1 + i, fml = sh.getRange(r, 1, 1, lc).getFormulas()[0];
     let changed = false;
@@ -293,13 +298,59 @@ function baixa_(n, items, user) {
     if (changed) {
       const ca = h.names.indexOf('Atualizado em'), cp = h.names.indexOf('Atualizado por');
       if (ca > -1) sh.getRange(r, ca + 1).setValue(now);
-      if (cp > -1) sh.getRange(r, cp + 1).setValue(por);
+      if (cp > -1) sh.getRange(r, cp + 1).setValue(txt_(por));
       wrote = true;
     }
     SpreadsheetApp.flush();
     results.push({ ID: id, ok: true, row: slim_(toObj_(h.names, sh.getRange(r, 1, 1, lc).getValues()[0])) });
   });
-  return { ok: true, rev: wrote ? bump_() : rev_(), results: results };
+  if ((inf || []).length || (infDel || []).length) { if (infortunios_(n, inf || [], infDel || [], user, now)) wrote = true; }
+  return { ok: true, rev: wrote ? bump_() : rev_(), results: results, infortunios: readInf_(n).map(slimInf_) };
+}
+
+/** Texto vindo do link do voluntário nunca vira fórmula na planilha. */
+function txt_(s) { s = String(s == null ? '' : s); return /^[=+\-@]/.test(s) ? "'" + s : s; }
+
+/* ---------- Infortúnio oculto: cesta doada na hora a alguém sem cadastro ---------- */
+// Nenhum campo é obrigatório: a descrição pode ficar vazia. O ID é criado no celular (INF-…) e evita duplicar no reenvio.
+const INF_HEAD = ['ID', 'Rota', 'Registrado em', 'Registrado por', 'Descrição'];
+function infSheet_(create) {
+  const ss = SpreadsheetApp.getActive(); let sh = ss.getSheetByName(CFG.INFORT);
+  if (sh || !create) return sh;
+  sh = ss.insertSheet(CFG.INFORT, ss.getNumSheets());          // no fim: "Mapa 2026" continua a primeira aba
+  sh.getRange(1, 1, 1, INF_HEAD.length).setValues([INF_HEAD]); sh.setFrozenRows(1);
+  return sh;
+}
+/** Infortúnios da rota n (ou de todas, com n = 0). */
+function readInf_(n) {
+  const sh = infSheet_(false); if (!sh || sh.getLastRow() < 2) return [];
+  const h = header_(sh, 'ID'), k = sh.getLastRow() - h.row; if (k < 1) return [];
+  return sh.getRange(h.row + 1, 1, k, h.names.length).getValues().map(r => toObj_(h.names, r))
+    .filter(o => String(o.ID || '') !== '' && (!n || +o.Rota === n))
+    .sort((a, b) => String(a['Registrado em']).localeCompare(String(b['Registrado em'])));
+}
+function slimInf_(o) { const r = {}; ['ID', 'Registrado em', 'Registrado por', 'Descrição'].forEach(k => r[k] = o[k] == null ? '' : o[k]); return r; }
+/** Inclui (add: [{ID, texto, em, por}]) e remove (del: [ID]) infortúnios, só da rota n. Devolve true se gravou. */
+function infortunios_(n, add, del, user, now) {
+  const sh = infSheet_(true), h = header_(sh, 'ID'), lc = h.names.length, c = k => h.names.indexOf(k);
+  const ids = () => { const k = sh.getLastRow() - h.row; return k > 0 ? sh.getRange(h.row + 1, 1, k, lc).getValues() : []; };
+  let rows = ids(), wrote = false;
+  add.slice(0, 50).forEach(o => {
+    const id = String(o && o.ID || '');
+    if (!/^INF-[\w-]{4,40}$/.test(id) || rows.some(r => String(r[c('ID')]) === id)) return;   // inválido ou já gravado
+    let em = String(o.em || ''); if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(em) || em > now) em = now;
+    const row = h.names.map(() => '');
+    row[c('ID')] = id; row[c('Rota')] = n; row[c('Registrado em')] = em;
+    row[c('Registrado por')] = txt_(String(o.por || user || '').trim().slice(0, 60));
+    row[c('Descrição')] = txt_(String(o.texto || '').trim().slice(0, 500));
+    sh.getRange(h.row + 1 + rows.length, 1, 1, lc).setValues([row]); rows.push(row); wrote = true;
+  });
+  // remove de baixo para cima; só apaga infortúnio desta rota
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (del.indexOf(String(rows[i][c('ID')])) > -1 && +rows[i][c('Rota')] === n) { sh.deleteRow(h.row + 1 + i); wrote = true; }
+  }
+  SpreadsheetApp.flush();
+  return wrote;
 }
 
 /* ---------- Links curtos do Google Maps ---------- */
