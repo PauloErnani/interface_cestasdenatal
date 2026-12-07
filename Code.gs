@@ -5,7 +5,7 @@
  * Cole a URL /exec em ⚙ Configurações do app, junto com o mesmo TOKEN definido abaixo.
  *
  * Ações usadas pelo app da equipe (exigem TOKEN): rev, read, patch, expand, chaves (e ping para teste).
- * Ações do modo voluntário (exigem rota + chave da rota, nunca o TOKEN): rota, baixa.
+ * Ações do modo voluntário (exigem rota + chave da rota, ou fam + chave da família; nunca o TOKEN): rota, baixa.
  */
 const CFG = {
   CADASTRO: 'Cadastro 2026',
@@ -42,12 +42,14 @@ function out_(o) { return ContentService.createTextOutput(JSON.stringify(o)).set
 
 function handle_(p) {
   try {
-    // Modo voluntário: só a chave da rota, que dá acesso apenas às famílias daquela rota
+    // Modo voluntário: a chave da rota dá acesso só às famílias daquela rota;
+    // a chave de uma família (entrega avulsa) dá acesso só àquela família, qualquer que seja a rota.
     if (p.action === 'rota' || p.action === 'baixa') {
       if (!CFG.SEGREDO || CFG.SEGREDO === CFG.TOKEN) return { ok: false, error: 'Defina o SEGREDO no Code.gs (diferente do TOKEN)' };
-      const n = rotaOk_(p.rota, p.k);
+      const fam = String(p.fam == null ? '' : p.fam).trim();
+      const n = fam ? famOk_(fam, p.k) : rotaOk_(p.rota, p.k);   // número = rota; texto = ID da família
       if (!n) return { ok: false, invalid: true, error: 'Link inválido' };
-      if (p.action === 'rota') return Object.assign({ ok: true }, rota_(n));
+      if (p.action === 'rota') return Object.assign({ ok: true }, typeof n === 'number' ? rota_(n) : fam_(n));
       const lock = LockService.getScriptLock(); lock.waitLock(20000);
       try {
         const arr = x => Array.isArray(x) ? x : [];
@@ -58,7 +60,7 @@ function handle_(p) {
     if (p.token !== CFG.TOKEN) return { ok: false, error: 'Token inválido' };
     switch (p.action) {
       case 'ping': return { ok: true };
-      case 'chaves': return { ok: true, chaves: chaves_() };
+      case 'chaves': return Object.assign({ ok: true }, chaves_());
       case 'rev': return { ok: true, rev: rev_() };
       case 'read': return { ok: true, rev: rev_(), cadastro: readCadastro_(), rotas: readRotas_(), infortunios: readInf_(0) };
       case 'expand': return Object.assign({ ok: true }, expand_(p.url));
@@ -200,7 +202,10 @@ function patch_(items, rotas, user) {
 
 /* ---------- Modo voluntário: link por rota ---------- */
 /** Chave da rota: HMAC-SHA256(SEGREDO, "rota:N") em base64url, 16 caracteres. */
-function chave_(n) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('rota:' + n, CFG.SEGREDO)).slice(0, 16); }
+function hmac_(s) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(s, CFG.SEGREDO)).slice(0, 16); }
+function chave_(n) { return hmac_('rota:' + n); }
+/** Chave de uma família só (entrega avulsa): HMAC-SHA256(SEGREDO, "fam:ID"). */
+function chaveFam_(id) { return hmac_('fam:' + id); }
 /** Compara todos os caracteres (sem parar no primeiro diferente). */
 function eqCt_(a, b) {
   a = String(a); b = String(b);
@@ -215,18 +220,32 @@ function rotaOk_(rota, k) {
   const n = +s;
   return eqCt_(k == null ? '' : k, chave_(n)) ? n : 0;
 }
-/** Chaves das rotas 1–40 (e de qualquer rota maior usada no cadastro), para o app da equipe montar os links. */
+/** Devolve o ID se é um ID de família válido e `k` é a chave dele; senão ''. */
+function famOk_(id, k) {
+  id = String(id == null ? '' : id).trim();
+  if (!/^[A-Za-z0-9_-]{1,20}$/.test(id)) return '';
+  return eqCt_(k == null ? '' : k, chaveFam_(id)) ? id : '';
+}
+/**
+ * Chaves das rotas 1–40 (e de qualquer rota maior usada no cadastro) e de cada família,
+ * para o app da equipe montar os links.
+ */
 function chaves_() {
   if (!CFG.SEGREDO || CFG.SEGREDO === CFG.TOKEN) throw new Error('Defina o SEGREDO no Code.gs (diferente do TOKEN)');
-  let max = 40;
-  readCadastro_().forEach(f => { const n = +f['Rota 2026']; if (n > max && n <= 999 && n === Math.floor(n)) max = n; });
+  let max = 40; const fams = {};
+  readCadastro_().forEach(f => {
+    const n = +f['Rota 2026']; if (n > max && n <= 999 && n === Math.floor(n)) max = n;
+    const id = String(f.ID); if (/^[A-Za-z0-9_-]{1,20}$/.test(id)) fams[id] = chaveFam_(id);
+  });
   const o = {}; for (let n = 1; n <= max; n++) o[n] = chave_(n);
-  return o;
+  return { chaves: o, familias: fams };
 }
 
 /** Igual ao partOf do app (e à fórmula da planilha). */
 function partOf_(s) { s = String(s == null ? '' : s).trim(); return (s === 'Saiu' || s === 'Não frequenta') ? 'Não' : (!s || s === 'A confirmar') ? 'A confirmar' : 'Sim'; }
 function naRota_(f, n) { return String(f['Rota 2026'] == null ? '' : f['Rota 2026']).trim() !== '' && +f['Rota 2026'] === n && partOf_(f['Status 2026']) !== 'Não'; }
+/** O link alcança a família? n = número da rota, ou o ID da família no link avulso. */
+function noAlvo_(f, n) { return typeof n === 'number' ? naRota_(f, n) : String(f.ID) === n && partOf_(f['Status 2026']) !== 'Não'; }
 function nasc_(v) {
   const s = String(v == null ? '' : v).trim(); let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (m) return m[1] + '-' + m[2] + '-' + m[3];
@@ -263,10 +282,14 @@ function rota_(n) {
   try { const r = readRotas_().find(o => +o.Rota === n); if (r) vol = String(r['Voluntário / carro'] || '').trim(); } catch (e) {}
   return { rota: n, voluntario: vol, familias: fams, infortunios: readInf_(n).map(slimInf_), rev: rev_() };
 }
+/** Entrega avulsa: só a família do link (vazia se ela saiu da lista de entregas). */
+function fam_(id) {
+  return { fam: id, voluntario: '', familias: readCadastro_().filter(f => noAlvo_(f, id)).map(slim_), infortunios: [], rev: rev_() };
+}
 
 /**
  * items: [{ID, st: 'entregue'|'problema'|'aberto', motivo, em: 'yyyy-MM-dd HH:mm:ss' (hora da baixa no celular), por}]
- * Grava só as colunas da entrega e da auditoria, e só de famílias que estão na rota agora.
+ * Grava só as colunas da entrega e da auditoria, e só de famílias que o link alcança agora (a rota, ou a família avulsa).
  */
 function baixa_(n, items, user, inf, infDel) {
   const sh = SpreadsheetApp.getActive().getSheetByName(CFG.CADASTRO);
@@ -278,7 +301,7 @@ function baixa_(n, items, user, inf, infDel) {
     const id = String(it && it.ID || ''), st = it && it.st;
     const i = id ? data.findIndex(r => String(r[idCol]) === id) : -1;
     if (i < 0) { results.push({ ID: id, ok: false, error: 'Família não encontrada' }); return; }
-    if (!naRota_(toObj_(h.names, data[i]), n)) { results.push({ ID: id, ok: false, error: 'Família fora desta rota' }); return; }
+    if (!noAlvo_(toObj_(h.names, data[i]), n)) { results.push({ ID: id, ok: false, error: typeof n === 'number' ? 'Família fora desta rota' : 'Família fora da lista de entregas' }); return; }
     if (['entregue', 'problema', 'aberto'].indexOf(st) < 0) { results.push({ ID: id, ok: false, error: 'Situação inválida' }); return; }
     const por = String(it.por || user || '').trim().slice(0, 60);
     let em = String(it.em || '');
@@ -304,8 +327,9 @@ function baixa_(n, items, user, inf, infDel) {
     SpreadsheetApp.flush();
     results.push({ ID: id, ok: true, row: slim_(toObj_(h.names, sh.getRange(r, 1, 1, lc).getValues()[0])) });
   });
-  if ((inf || []).length || (infDel || []).length) { if (infortunios_(n, inf || [], infDel || [], user, now)) wrote = true; }
-  return { ok: true, rev: wrote ? bump_() : rev_(), results: results, infortunios: readInf_(n).map(slimInf_) };
+  // infortúnios ocultos são registrados só pelo link da rota
+  if (typeof n === 'number' && ((inf || []).length || (infDel || []).length)) { if (infortunios_(n, inf || [], infDel || [], user, now)) wrote = true; }
+  return { ok: true, rev: wrote ? bump_() : rev_(), results: results, infortunios: typeof n === 'number' ? readInf_(n).map(slimInf_) : [] };
 }
 
 /** Texto vindo do link do voluntário nunca vira fórmula na planilha. */
