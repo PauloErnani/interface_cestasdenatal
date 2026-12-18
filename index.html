@@ -169,18 +169,25 @@ function addr(f){const p=[],r=String(f.Rua||'').trim();
  if(String(f.Quadra||'').trim())p.push('Quadra '+String(f.Quadra).trim());if(String(f.Lote||'').trim())p.push('Lote '+String(f.Lote).trim());
  let s=p.join(', ');if(f.Setor)s+=(s?' – ':'')+setorTxt(f.Setor);if(String(f['Complemento / referência']||'').trim())s+=` (${String(f['Complemento / referência']).trim()})`;return s||'Não informado';}
 const locLink=f=>safeUrl(f[LINK])||(hasCoord(f)?`https://maps.google.com/?q=${f[LAT]},${f[LON]}`:'Não informado');
+/* Mensagem ao voluntário: link primeiro e sem o telefone das famílias */
 function buildMsg(n,stops,ref,link,titulo){const L=[titulo||`🚐 ROTA ${n}`];
+ if(link)L.push(titulo?`✅ Para dar baixa na entrega, toque aqui: ${link}`:`✅ Para ver o trajeto e dar baixa nas entregas, toque aqui: ${link}`,'');
  stops.forEach((f,i)=>{const s=stats(f,ref),g=a=>a.length?` (${a.join(' / ')})`:'';
   L.push(`📍 Família ${i+1}`,`Nome: ${f[NM]}`,`Localização: ${locLink(f)}`,`Endereço: ${addr(f)}`);
   if(s.criancas)L.push(`Nº de Crianças: ${s.criancas}`);
   if(s.jovens)L.push(`Nº de Jovens: ${s.jovens}`);
   if(s.F.length)L.push(`Nº de Meninas (F): ${s.F.length}${g(s.F)}`);
   if(s.M.length)L.push(`Nº de Meninos (M): ${s.M.length}${g(s.M)}`);
-  L.push(`Telefone: ${f[T]||'Não informado'}`,'');});
- if(link)L.push(titulo?`✅ Para dar baixa na entrega, toque aqui: ${link}`:`✅ Para dar baixa nas entregas, toque aqui: ${link}`);
+  L.push('');});
  return L.join('\n').trim();}
 /* ---------- Modo voluntário: link da rota e resumo das crianças ---------- */
 /* O link leva só a rota, a chave da rota (HMAC no Code.gs) e o ID da implantação do Web App. Nunca o token. */
+/* Trajeto no Google Maps: sai de onde a pessoa está e passa pelas casas na ordem da rota. Casas seguidas no mesmo
+   ponto contam uma vez. O Maps aceita 9 paradas + destino por link; acima disso, devolve mais de um link. */
+function dirUrls(stops){const p=[];stops.filter(hasCoord).forEach(f=>{const x=(+f[LAT]).toFixed(6)+','+(+f[LON]).toFixed(6);if(p[p.length-1]!==x)p.push(x)});
+ const u=[];for(let i=0;i<p.length;i+=10){const b=p.slice(i,i+10),w=b.slice(0,-1);
+  u.push('https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+encodeURIComponent(b[b.length-1])+(w.length?'&waypoints='+encodeURIComponent(w.join('|')):''))}
+ return u;}
 const execId=u=>{const m=String(u||'').trim().match(/^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\/exec\/?$/);return m?m[1]:''};
 const volApi=s=>`https://script.google.com/macros/s/${s}/exec`;
 /* Link curto: …/?CHAVE-5 (rota) ou …/?CHAVE-F012 (entrega avulsa). Vale para a implantação abaixo, que não é segredo
@@ -767,7 +774,7 @@ function Mensagens({fams,rd:ref,rotas,setRota,flash,cfg,famInit}){
   const outraRota=fam&&fam[R26]!==''?{n:fam[R26],v:(rotas.find(x=>+x.Rota===+fam[R26])||{})[VOL]||''}:null;
   const copy=async()=>{await copyTxt(msg);flash('Mensagem copiada')};
   const copyLink=async()=>{await copyTxt(link);flash(modo==='fam'?'Link da família copiado':'Link da rota copiado')};
-  const semLoc=stops.some(f=>!phoneOk(f)||!hasCoord(f)&&!safeUrl(f[LINK])),semSexo=stops.some(f=>deps(f,ref).some(d=>!d.sexo||d.age===null));
+  const semLoc=stops.some(f=>!hasCoord(f)&&!safeUrl(f[LINK])),semSexo=stops.some(f=>deps(f,ref).some(d=>!d.sexo||d.age===null));
   return <div>
     <PageHead title="Mensagem para o voluntário" sub="Envie uma rota inteira ou só uma família, confira o texto e mande pelo WhatsApp."/>
     <div className="grid lg:grid-cols-[360px_1fr] gap-4">
@@ -786,7 +793,7 @@ function Mensagens({fams,rd:ref,rotas,setRota,flash,cfg,famInit}){
       {fam&&isTmp(fam.ID)&&<Note>Esta família ainda não chegou à planilha. O link fica disponível quando ela for salva.</Note>}
       {alvoOk&&tel.length!==11&&<Note tone="info" icon="info">Informe o telefone do voluntário (11 dígitos) para enviar direto para ele.</Note>}
       {outraRota&&<Note tone="info" icon="info">Esta família também está na Rota {outraRota.n}{outraRota.v?` (${outraRota.v})`:''}. Quem fizer a entrega primeiro dá a baixa, e ela aparece para os dois.</Note>}
-      {semLoc&&<Note tone="bad">{modo==='fam'?'Esta família está com telefone inválido ou sem localização.':'Há famílias nesta rota com telefone inválido ou sem localização.'}</Note>}
+      {semLoc&&<Note tone="bad">{modo==='fam'?'Esta família está sem localização.':'Há famílias nesta rota sem localização.'}</Note>}
       {stops.length>0&&semSexo&&<Note>Crianças sem sexo ou nascimento não entram nas contagens de meninos e meninas.</Note>}</div>
     <div className="card flex flex-col">
       <div className="card-head"><span className="card-title">Pré-visualização</span>{alvoOk&&<span className="text-sm text-slate-500 tabular">{pl(stops.length,'família','famílias')}</span>}</div>
@@ -1071,7 +1078,7 @@ function Equipe(){
 
 /* ---------- Modo voluntário: index.html?rota=N&k=CHAVE&s=ID_DA_IMPLANTAÇÃO ---------- */
 /* Usa só a chave da rota (nunca o token) e guarda tudo em cestas.vol.N.* (separado dos dados da equipe) */
-const volNorm=f=>{const n=v=>{const x=parseFloat(String(v??'').replace(',','.'));return isNaN(x)?'':x};return{...f,[T]:normPhone(f[T]),[LAT]:n(f[LAT]),[LON]:n(f[LON]),criancas:Array.isArray(f.criancas)?f.criancas:[]}};
+const volNorm=({[T]:_tel,...f})=>{const n=v=>{const x=parseFloat(String(v??'').replace(',','.'));return isNaN(x)?'':x};return{...f,[LAT]:n(f[LAT]),[LON]:n(f[LON]),criancas:Array.isArray(f.criancas)?f.criancas:[]}};
 function Voluntario({p}){
   /* fam = entrega avulsa (link de uma família só); senão, link da rota n */
   const fam=/^[A-Za-z0-9_-]{1,20}$/.test(p.fam||'')?p.fam:'',n=!p.fam&&/^[1-9]\d{0,2}$/.test(p.rota||'')?+p.rota:0;
@@ -1147,6 +1154,8 @@ function Voluntario({p}){
   const fams=dados?dados.familias:[];
   const eff=f=>{const e=pend[f.ID];return e?{st:e.st,motivo:e.motivo,em:e.em,pend:true}:{st:entStatus(f),motivo:String(f['Motivo da não entrega']||''),em:String(f['Entregue em']||''),pend:false}};
   const sts=fams.map(eff),nOk=sts.filter(s=>s.st==='entregue').length,nPr=sts.filter(s=>s.st==='problema').length,total=fams.length,pendN=Object.keys(pend).length+Object.keys(infP.add).length+infP.del.length;
+  /* trajeto: só as casas que ainda estão em aberto, com o número da parada na lista */
+  const falta=fams.map((f,i)=>({f,i})).filter(x=>sts[x.i].st==='aberto'),trajeto=dirUrls(falta.map(x=>x.f)),semPino=falta.filter(x=>!hasCoord(x.f)).length;
   /* infortúnios mostrados: os da planilha (menos os removidos aqui) + os ainda não enviados */
   const infs=[...((dados&&dados.infortunios)||[]).filter(o=>!infP.del.includes(o.ID)&&!infP.add[o.ID]).map(o=>({...o,pend:false})),
     ...Object.entries(infP.add).map(([ID,o])=>({ID,'Registrado em':o.em,'Registrado por':o.por,'Descrição':o.texto,pend:true}))]
@@ -1172,8 +1181,15 @@ function Voluntario({p}){
     <main className="max-w-xl mx-auto px-3 py-4">
       {!dados&&<div className="card p-6 text-center text-slate-600">{net&&!net.ok?'Sem internet. Abra o link de novo quando tiver sinal.':'Carregando a rota…'}</div>}
       {dados&&!total&&<div className="card p-6 text-center text-slate-600">{fam?'Esta família não está mais na lista de entregas. Fale com a equipe do Posto.':'Nenhuma família nesta rota no momento.'}</div>}
+      {!fam&&falta.length>0&&<section className="card p-4 mb-3" aria-labelledby="traj-titulo">
+        <h2 id="traj-titulo" className="text-[16px] font-semibold text-slate-900 flex items-center gap-2"><Icon n="route" s={18} className="text-emerald-700"/>Trajeto no Google Maps</h2>
+        <p className="text-[13px] text-slate-600 mt-1">{falta.length===1?'Falta 1 casa. O trajeto sai':`Faltam ${falta.length} casas. O trajeto sai`} de onde você está{falta.length>1?' e segue a ordem da lista':''}.</p>
+        <div className="flex flex-wrap items-center gap-1 mt-2 text-slate-500 text-[13px]" aria-label={'Ordem das casas: '+falta.map(x=>x.i+1).join(', ')}><span className="font-medium text-slate-700">Você</span>{falta.map(x=><React.Fragment key={x.f.ID}><span aria-hidden="true">→</span><span className="w-6 h-6 rounded-full bg-slate-800 text-white text-[12px] font-bold flex items-center justify-center tabular">{x.i+1}</span></React.Fragment>)}</div>
+        {trajeto.map((u,j)=><a key={j} className={'btn btn-primary w-full mt-3 '+BIG} target="_blank" rel="noreferrer" href={u}><Icon n="route" s={18}/>{trajeto.length>1?`Abrir trajeto – parte ${j+1}`:'Abrir trajeto'}</a>)}
+        {semPino>0&&<div className="mt-3"><Note>{semPino===1?'1 casa está sem localização e ficou fora do trajeto.':`${semPino} casas estão sem localização e ficaram fora do trajeto.`} Siga pelo endereço.</Note></div>}
+      </section>}
       <ol className="space-y-3">{fams.map((f,i)=>{const e=sts[i],kids=f.criancas,nomes=kids.map(k=>k.nome).filter(Boolean).join(', '),obs=String(f['Observações']||'').trim();
-        const mapa=hasCoord(f)?`https://www.google.com/maps/search/?api=1&query=${f[LAT]},${f[LON]}`:safeUrl(f[LINK]),tel=phoneOk(f)?f[T]:'';
+        const mapa=hasCoord(f)?`https://www.google.com/maps/search/?api=1&query=${f[LAT]},${f[LON]}`:safeUrl(f[LINK]);
         return <li key={f.ID} className="card overflow-hidden flex" data-id={f.ID}>
           <span className="w-1.5 shrink-0" style={{background:stripe[e.st]}} aria-hidden="true"/>
           <div className="p-4 flex-1 min-w-0">
@@ -1182,10 +1198,7 @@ function Voluntario({p}){
             {kids.length>0?<div className="mt-3 text-[14px]"><div className="font-medium text-slate-800">{kidsTxt(kids)}</div>{nomes&&<div className="text-[13px] text-slate-500">{nomes}</div>}</div>
               :<div className="mt-3 text-[13px] text-slate-500">Sem crianças cadastradas</div>}
             {obs&&<div className="mt-3"><Note tone="info" icon="info">{obs}</Note></div>}
-            <div className="grid grid-cols-3 gap-2 mt-3">
-              <a className="btn btn-secondary" aria-disabled={!mapa} target="_blank" rel="noreferrer" href={mapa||undefined}><Icon n="pin" s={16}/>Mapa</a>
-              <a className="btn btn-secondary" aria-disabled={!tel} href={tel?`tel:+55${tel}`:undefined}><Icon n="phone" s={16}/>Ligar</a>
-              <a className="btn btn-secondary" aria-disabled={!tel} target="_blank" rel="noreferrer" href={tel?`https://wa.me/55${tel}`:undefined}><Icon n="msg" s={16}/>WhatsApp</a></div>
+            <a className="btn btn-secondary w-full mt-3" aria-disabled={!mapa} target="_blank" rel="noreferrer" href={mapa||undefined}><Icon n="pin" s={16}/>Mapa</a>
             <div className="mt-3">
               {e.st==='entregue'&&<div className="flex items-center gap-2 rounded-lg bg-green-50 border border-green-200 px-3 py-2">
                 <Icon n="check" s={18} className="text-green-700 shrink-0"/><div className="mr-auto text-green-800 font-semibold">Entregue{e.em.length>=16?` às ${e.em.slice(11,16)}`:''}{e.pend&&<span className="block text-[12px] font-medium text-amber-700">aguardando envio</span>}</div>
