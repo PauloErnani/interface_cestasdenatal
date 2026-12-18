@@ -4,7 +4,7 @@
  *   Executar como: Eu | Quem pode acessar: Qualquer pessoa
  * Cole a URL /exec em ⚙ Configurações do app, junto com o mesmo TOKEN definido abaixo.
  *
- * Ações usadas pelo app da equipe (exigem TOKEN): rev, read, patch, expand, chaves (e ping para teste).
+ * Ações usadas pelo app da equipe (exigem TOKEN): rev, read, patch, excluir, expand, chaves (e ping para teste).
  * Ações do modo voluntário (exigem rota + chave da rota, ou fam + chave da família; nunca o TOKEN): rota, baixa.
  */
 const CFG = {
@@ -68,6 +68,10 @@ function handle_(p) {
         const lock = LockService.getScriptLock(); lock.waitLock(20000);
         try { return patch_(p.items || [], p.rotas || [], String(p.user || '').slice(0, 60)); } finally { lock.releaseLock(); }
       }
+      case 'excluir': {
+        const lock = LockService.getScriptLock(); lock.waitLock(20000);
+        try { return excluir_(String(p.ID || ''), p.nome); } finally { lock.releaseLock(); }
+      }
       default: return { ok: false, error: 'Ação desconhecida' };
     }
   } catch (err) { return { ok: false, error: String(err) }; }
@@ -123,8 +127,11 @@ function ensureCols_(sh, h) {
 /* ---------- Gravação ---------- */
 const same_ = (a, b) => String(a == null ? '' : a).trim() === String(b == null ? '' : b).trim();
 
+/** IDs de famílias excluídas pelo app: não são reaproveitados nem recriados por um celular desatualizado. */
+function excluidos_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('excluidos') || '[]'); } catch (e) { return []; } }
+
 function nextId_(ids) {
-  let m = 0; ids.forEach(s => { const n = parseInt(String(s).replace(/\D/g, ''), 10); if (/^F\d+$/.test(s) && n > m) m = n; });
+  let m = 0; ids.concat(excluidos_()).forEach(s => { const n = parseInt(String(s).replace(/\D/g, ''), 10); if (/^F\d+$/.test(s) && n > m) m = n; });
   return 'F' + String(m + 1).padStart(3, '0');
 }
 
@@ -150,6 +157,10 @@ function patch_(items, rotas, user) {
       else { id = nextId_(ids); cache.put('tmp:' + tmp, id, 21600); }
     }
     let idx = ids.indexOf(id), r;
+    // família que já existia e sumiu da planilha foi excluída: uma alteração atrasada não pode recriar a linha
+    if (idx < 0 && !tmp && (!it.isNew || excluidos_().indexOf(id) > -1)) {
+      results.push({ ID: id, row: { ID: id }, conflicts: {}, deleted: true }); return;
+    }
     if (idx > -1) r = h.row + 1 + idx;
     else {
       const e = ids.indexOf('');
@@ -198,6 +209,26 @@ function patch_(items, rotas, user) {
     }
   }
   return { ok: true, rev: wrote ? bump_() : rev_(), results: results };
+}
+
+/**
+ * Apaga a linha da família. `nome` é o responsável que a pessoa viu na tela: se a planilha tiver outro, nada é apagado.
+ * Repetir o pedido (ex.: a resposta se perdeu) não apaga mais nada. Recuperar: Arquivo > Histórico de versões.
+ */
+function excluir_(id, nome) {
+  if (/^TMP-/.test(id)) id = CacheService.getScriptCache().get('tmp:' + id) || id;
+  if (!id) return { ok: false, error: 'Família não informada' };
+  const sh = SpreadsheetApp.getActive().getSheetByName(CFG.CADASTRO), h = header_(sh, 'ID'), n = sh.getLastRow() - h.row;
+  const cId = h.names.indexOf('ID'), cNm = h.names.indexOf('Nome do responsável');
+  const rows = n > 0 ? sh.getRange(h.row + 1, 1, n, h.names.length).getValues() : [];
+  const i = rows.findIndex(r => String(r[cId]) === id);
+  if (i < 0) return { ok: true, ID: id, rev: rev_() };
+  if (!same_(rows[i][cNm], nome)) return { ok: false, error: 'O nome do responsável em ' + id + ' mudou na planilha. Feche, confira o cadastro e tente de novo.' };
+  const ex = excluidos_(); ex.push(id);
+  PropertiesService.getScriptProperties().setProperty('excluidos', JSON.stringify(ex.slice(-800)));
+  sh.deleteRow(h.row + 1 + i);
+  SpreadsheetApp.flush();
+  return { ok: true, ID: id, rev: bump_() };
 }
 
 /* ---------- Modo voluntário: link por rota ---------- */
@@ -382,11 +413,46 @@ function infortunios_(n, add, del, user, now) {
 const HOSTS = /^(maps\.app\.goo\.gl|goo\.gl|consent\.google\.com|(www\.|maps\.)?google\.com(\.br)?)$/i;
 function hostOk_(u) { const m = String(u).match(/^https?:\/\/([^\/?#:]+)/i); return !!m && HOSTS.test(m[1]); }
 
+/**
+ * Lê a localização de um link de mapa ou de coordenadas: {lat, lon, tipo} ou null.
+ * Só devolve ponto exato. O "@lat,lon" do link é o centro da TELA de quem copiou (costuma ficar 200 a 700 m
+ * longe da casa), por isso nunca é usado como pino. Regra igual no index.html (parseLoc) e no Code.gs (coords_).
+ */
 function coords_(t) {
-  t = String(t || ''); try { t = decodeURIComponent(t); } catch (e) {}
-  const rx = [/@(-?\d+\.\d+),(-?\d+\.\d+)/, /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /[?&](?:q|ll|query|destination|center)=\+?(-?\d+\.\d+),\s*\+?(-?\d+\.\d+)/i, /\/(?:search|place|dir)\/\+?(-?\d+\.\d{3,}),\+?(-?\d+\.\d{3,})/, /(-?\d{1,2}\.\d{4,}),\s*\+?(-?\d{1,3}\.\d{4,})/];
-  for (const r of rx) { const m = t.match(r); if (m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180) return { lat: +m[1], lon: +m[2] }; }
-  return null;
+  t = String(t == null ? '' : t).trim(); if (!t) return null;
+  for (let i = 0; i < 2 && /%[0-9a-f]{2}/i.test(t); i++) { try { t = decodeURIComponent(t); } catch (e) { break; } }
+  const N = '([-+]?\\d{1,3}\\.\\d+)', P = N + '\\s*,[\\s+]*' + N, rx = (a, f) => new RegExp(a, f);
+  const ok = (a, b, tipo) => { a = +a; b = +b; return Math.abs(a) <= 90 && Math.abs(b) <= 180 && (a || b) ? { lat: a, lon: b, tipo: tipo } : null; };
+  const url = /^https?:\/\//i.test(t); let m;
+  if (url) {
+    // Street View: vale o local da foto (o pino, quando há, é só a busca feita antes)
+    if (/!1e1(?!\d)/.test(t) && (m = t.match(rx('/@' + N + ',' + N + ',[\\d.]+a,')))) return ok(m[1], m[2], 'rua');
+    if (/map_action=pano/i.test(t) && (m = t.match(rx('[?&]viewpoint=' + P, 'i')))) return ok(m[1], m[2], 'rua');
+    // Trajeto: vale o destino, nunca a origem
+    if ((m = t.match(rx('[?&](?:destination|daddr)=(?:loc:)?[\\s+]*' + P, 'i')))) return ok(m[1], m[2], 'pino');
+    if ((m = t.match(/\/dir\/([^?]*)/i))) {
+      const seg = m[1].split(/\/@|\/data=/)[0].split('/').filter(x => x.trim());
+      const c = (seg[seg.length - 1] || '').match(rx('^[\\s+]*' + P + '[\\s+]*$')); if (c) return ok(c[1], c[2], 'pino');
+      const e = m[1].match(rx('!1d' + N + '!2d' + N + '(?:!3e\\d)?(?:!5i\\d)?/?$')); return e ? ok(e[2], e[1], 'pino') : null;
+    }
+    // Pino do local
+    const pins = t.match(rx('!3d' + N + '!4d' + N, 'g'));
+    if (pins) { m = pins[pins.length - 1].match(rx('!3d' + N + '!4d' + N)); return ok(m[1], m[2], 'pino'); }
+    if ((m = t.match(rx('[?&](?:q|query)=(?:loc:)?[\\s+]*' + P, 'i')))) return ok(m[1], m[2], 'pino');
+    if ((m = t.match(rx('/(?:search|place)/[\\s+]*' + P, 'i')))) return ok(m[1], m[2], 'pino');
+    // "ll" é o pino em outros mapas (Apple, Waze); no Google é só o centro da tela
+    if (!/^https?:\/\/[^\/?#]*(google\.|goo\.gl)/i.test(t) && (m = t.match(rx('[?&](?:ll|coordinate)=' + P, 'i')))) return ok(m[1], m[2], 'pino');
+  }
+  // Graus, minutos e segundos: 16°49'36.2"S 49°18'26.6"W
+  const G = '(\\d{1,3})°\\s*(\\d{1,2})[\'’′]\\s*(\\d{1,2}(?:[.,]\\d+)?)(?:"|”|″|\'\')\\s*';
+  if ((m = t.match(rx((url ? '/' : '^') + G + '([NS])[\\s,+]+' + G + '([EWLO])', 'i')))) {
+    const g = i => (+m[i] + m[i + 1] / 60 + String(m[i + 2]).replace(',', '.') / 3600) * (/[SWO]/i.test(m[i + 3]) ? -1 : 1);
+    return ok(g(1).toFixed(7), g(5).toFixed(7), 'pino');
+  }
+  if (url) return null;
+  if ((m = t.match(rx('^\\(?\\s*' + N + '(?:\\s*[,;]\\s*|\\s+)' + N + '\\s*\\)?$')))) return ok(m[1], m[2], 'texto');
+  m = t.match(/^(-?\d{1,2}),(\d{3,})\s*[,;\s]\s*(-?\d{1,3}),(\d{3,})$/);
+  return m ? ok(m[1] + '.' + m[2], m[3] + '.' + m[4], 'texto') : null;
 }
 function expand_(url) {
   let u = String(url || '').trim();
@@ -396,7 +462,8 @@ function expand_(url) {
     const r = UrlFetchApp.fetch(u, { followRedirects: false, muteHttpExceptions: true }), code = r.getResponseCode(), hd = r.getHeaders();
     const loc = hd['Location'] || hd['location'];
     if (code >= 300 && code < 400 && loc) { u = loc; continue; }
-    const c = coords_(r.getContentText()); return c ? Object.assign({ url: u }, c) : { url: u, error: 'Coordenadas não encontradas' };
+    // Não procura números no conteúdo da página: eles indicam a região de quem consulta, não a casa.
+    return { url: u, error: 'O link não traz o ponto exato' };
   }
   return { url: u, error: 'Muitos redirecionamentos' };
 }
