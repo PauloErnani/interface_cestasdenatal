@@ -183,9 +183,17 @@ function buildMsg(n,stops,ref,link,titulo){const L=[titulo||`🚐 ROTA ${n}`];
 /* O link leva só a rota, a chave da rota (HMAC no Code.gs) e o ID da implantação do Web App. Nunca o token. */
 const execId=u=>{const m=String(u||'').trim().match(/^https:\/\/script\.google\.com\/macros\/s\/([\w-]+)\/exec\/?$/);return m?m[1]:''};
 const volApi=s=>`https://script.google.com/macros/s/${s}/exec`;
-function volLink(pub,n,k,url){const s=execId(url);if(!s||!k)return '';return `${String(pub||'').split(/[?#]/)[0]}?rota=${n}&k=${encodeURIComponent(k)}&s=${s}`;}
+/* Link curto: …/?CHAVE-5 (rota) ou …/?CHAVE-F012 (entrega avulsa). Vale para a implantação abaixo, que não é segredo
+   (a planilha só responde com o token ou a chave). Com outra implantação, o link sai no formato longo, com &s=. */
+const VOL_S='AKfycbxI1Tw0Mk5Z1EGdphkgkh9tJqEQb-TXO6y4onfm9kpBR88KQ1iVOo2c5LzWukaSl1sXeA';
+const volCurto=(pub,alvo,k,s)=>s===VOL_S&&/^[\w-]{16}$/.test(k)&&/^([1-9]\d{0,2}|F\d{1,6})$/.test(String(alvo))?`${String(pub||'').split(/[?#]/)[0]}?${k}-${alvo}`:'';
+/* Lê o endereço aberto: link curto, link longo (os já enviados continuam valendo) ou null = app da equipe */
+function volLer(search){const m=String(search||'').match(/^\?([\w-]{16})-(?:([1-9]\d{0,2})|(F\d{1,6}))(?:[=&]|$)/);
+ if(m)return{rota:m[2]||'',fam:m[3]||'',k:m[1],s:VOL_S};
+ const q=new URLSearchParams(search);return q.has('rota')||q.has('fam')||q.has('k')?{rota:q.get('rota')||'',fam:q.get('fam')||'',k:q.get('k')||'',s:q.get('s')||''}:null;}
+function volLink(pub,n,k,url){const s=execId(url);if(!s||!k)return '';return volCurto(pub,n,k,s)||`${String(pub||'').split(/[?#]/)[0]}?rota=${n}&k=${encodeURIComponent(k)}&s=${s}`;}
 /* Entrega avulsa: link de uma família só, qualquer que seja a rota */
-function volLinkFam(pub,id,k,url){const s=execId(url);if(!s||!k||!id)return '';return `${String(pub||'').split(/[?#]/)[0]}?fam=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}&s=${s}`;}
+function volLinkFam(pub,id,k,url){const s=execId(url);if(!s||!k||!id)return '';return volCurto(pub,id,k,s)||`${String(pub||'').split(/[?#]/)[0]}?fam=${encodeURIComponent(id)}&k=${encodeURIComponent(k)}&s=${s}`;}
 const FX_ORD=['0-2','3-5','6-9','10-12','13-17',''];
 /* [{sexo,faixa}] → "2 meninas: 3–5 e 6–9 · 1 menino: 10–12" (uma faixa por criança, para separar os presentes) */
 function kidsTxt(ks){const e=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' e '+a[a.length-1];
@@ -1214,8 +1222,8 @@ function Voluntario({p}){
   </div>;
 }
 
-/* Com ?rota=N&k=… (rota) ou ?fam=ID&k=… (entrega avulsa) abre o modo voluntário; sem eles, o app da equipe */
-const VOLP=(()=>{const q=new URLSearchParams(location.search);return q.has('rota')||q.has('fam')||q.has('k')?{rota:q.get('rota')||'',fam:q.get('fam')||'',k:q.get('k')||'',s:q.get('s')||''}:null})();
+/* Com o link da rota ou da entrega avulsa (curto ou longo, ver volLer) abre o modo voluntário; sem eles, o app da equipe */
+const VOLP=volLer(location.search);
 function App(){return VOLP?<Voluntario p={VOLP}/>:<Equipe/>;}
 ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
 
