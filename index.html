@@ -351,13 +351,48 @@ const pl=(n,um,varios)=>`${n} ${n===1?um:varios}`;
 /* ---------- Painel lateral de cadastro/edição ---------- */
 const Section=({title,sub,children})=><section className="py-5 border-b border-slate-200 last:border-0"><h3 className="text-[15px] font-semibold text-slate-900">{title}</h3>{sub&&<p className="text-[13px] text-slate-500 mt-0.5">{sub}</p>}<div className="mt-4">{children}</div></section>;
 const ruaTxt=r=>{r=String(r||'').trim();return !r?'':/^(rua|avenida|av\.?|alameda|travessa|rodovia|estrada|pra[cç]a|via)\b/i.test(r)?r:'Rua '+r};
-function FamModal({init,isNew,onSave,onClose,cfg,rd:ref}){
+/* Partes do cadastro que podem ir para a cópia. Situação, entrega e histórico de 2025 nunca são copiados. */
+const COPIA=[['contato','Nome do responsável e telefone',[NM,T]],
+  ['end','Endereço e localização',['Setor','Rua','Quadra','Lote','Complemento / referência',LAT,LON,LINK]],
+  ['deps','Crianças e jovens',[1,2,3,4,5,6,7,8,9].flatMap(i=>['Nome '+i,'Nascimento '+i,'Sexo '+i])],
+  ['rota','Rota',[R26]],['obs','Observações, prioridade e frequência',['Observações','Prioridade','Frequenta o Posto']]];
+function copiarFam(f,partes){const n=blank(tmpId());COPIA.forEach(([k,,cs])=>{if(partes[k])cs.forEach(c=>n[c]=f[c])});if(n[NM])n[NM]+=' (cópia)';return n;}
+function Caixa({titulo,onClose,children}){
+  const cb=useRef(onClose);cb.current=onClose;
+  useEffect(()=>{const k=e=>{if(e.key==='Escape')cb.current()};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k)},[]);
+  return <div className="fixed inset-0 z-[2100] bg-slate-900/50 flex items-center justify-center p-4" onMouseDown={e=>{e.stopPropagation();if(e.target===e.currentTarget)onClose()}}>
+    <div className="bg-white rounded-xl shadow-2xl w-full max-w-md p-5 max-h-full overflow-y-auto" role="dialog" aria-modal="true" aria-label={titulo}><h2 className="text-lg font-semibold text-slate-900">{titulo}</h2>{children}</div></div>;
+}
+function CopiarBox({f,onOk,onClose}){
+  const [p,setP]=useState(()=>Object.fromEntries(COPIA.map(([k])=>[k,true])));
+  return <Caixa titulo="Copiar cadastro" onClose={onClose}>
+    <p className="text-sm text-slate-600 mt-1">Cria uma família nova a partir de <b>{f[NM]}</b>. Nada é gravado até você salvar. Escolha o que copiar:</p>
+    <div className="mt-3">{COPIA.map(([k,l])=><label key={k} className="flex items-center gap-3 min-h-[40px] text-sm text-slate-800 cursor-pointer"><input type="checkbox" className="h-5 w-5 accent-emerald-700" checked={p[k]} onChange={e=>{const v=e.target.checked;setP(x=>({...x,[k]:v}))}}/>{l}</label>)}</div>
+    <div className="flex justify-end gap-2 mt-4"><button className="btn btn-secondary" onClick={onClose}>Cancelar</button><button className="btn btn-primary" disabled={!COPIA.some(([k])=>p[k])} onClick={()=>onOk(copiarFam(f,p))}><Icon n="copy" s={16}/>Criar cópia</button></div>
+  </Caixa>;
+}
+function ExcluirBox({f,onDelete,onClose}){
+  const [t,setT]=useState(''),[busy,setBusy]=useState(false),[erro,setErro]=useState('');
+  const ok=t.trim().toUpperCase()==='CONFIRMAR',nd=[1,2,3,4,5,6,7,8,9].filter(i=>f['Nome '+i]).length,fechar=()=>{if(!busy)onClose()};
+  async function go(e){e.preventDefault();if(!ok||busy)return;setBusy(true);setErro('');try{await onDelete(f)}catch(x){setErro(x.message);setBusy(false)}}
+  return <Caixa titulo="Excluir cadastro" onClose={fechar}><form onSubmit={go}>
+    <p className="text-sm text-slate-700 mt-1"><b>{idLabel(f.ID)} · {f[NM]}</b>{nd?` e ${pl(nd,'dependente','dependentes')} serão apagados`:' será apagado'} da planilha, para toda a equipe.</p>
+    <p className="text-sm text-slate-600 mt-2">Se a família só deixou de participar, prefira mudar o Status para “Saiu”: o histórico fica guardado.</p>
+    <label className="block mt-4"><span className="label">Para excluir, digite CONFIRMAR</span><input className="input" value={t} onChange={e=>setT(e.target.value)} autoFocus autoComplete="off" autoCapitalize="characters" spellCheck={false} disabled={busy}/></label>
+    {erro&&<div className="mt-3"><Note tone="bad">{erro}</Note></div>}
+    <div className="flex justify-end gap-2 mt-4"><button type="button" className="btn btn-secondary" disabled={busy} onClick={fechar}>Cancelar</button><button type="submit" className="btn btn-danger" disabled={!ok||busy}><Icon n="trash" s={16}/>{busy?'Excluindo…':'Excluir definitivamente'}</button></div>
+  </form></Caixa>;
+}
+function FamModal({init,isNew,onSave,onClose,onCopy,onDelete,cfg,rd:ref}){
   const [d,setD]=useState({...init});
   const [ds,setDs]=useState(()=>{const o=[];for(let i=1;i<=9;i++){const n=init['Nome '+i],b=init['Nascimento '+i],s=init['Sexo '+i];if(n||b||s)o.push({nome:n,nasc:b,sexo:s})}return o});
   const [loc,setLoc]=useState(safeUrl(init[LINK])||(init[LAT]!==''&&init[LON]!==''?`${init[LAT]}, ${init[LON]}`:''));
   const [locMsg,setLocMsg]=useState('');
   const s=(k,v)=>setD(x=>({...x,[k]:v}));
-  useEffect(()=>{const k=e=>{if(e.key==='Escape')onClose()};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k)},[]);
+  const [caixa,setCaixa]=useState(''),cxRef=useRef('');cxRef.current=caixa;
+  const ini=useRef(null);if(ini.current===null)ini.current=JSON.stringify([d,ds]);
+  const copiar=()=>{if(JSON.stringify([d,ds])!==ini.current&&!confirm('Há alterações não salvas neste cadastro. Elas serão perdidas se você copiar agora.\n\nCopiar mesmo assim?'))return;setCaixa('copiar')};
+  useEffect(()=>{const k=e=>{if(e.key==='Escape'&&!cxRef.current)onClose()};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k)},[]);
   const locReq=useRef(0),[lendo,setLendo]=useState(false);
   async function onLoc(t){
     const my=++locReq.current;setLoc(t);setLendo(false);
@@ -445,8 +480,13 @@ function FamModal({init,isNew,onSave,onClose,cfg,rd:ref}){
           <div className="mt-4 rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5 text-[13px] text-slate-600"><span className="font-semibold text-slate-700">Histórico 2025:</span> Rota {d['Rota 2025']||'—'} · Voluntário {d['Voluntário 2025']||'—'} · Entregue {d['Entregue 2025']||'—'}{d['Motivo 2025']?` · ${d['Motivo 2025']}`:''}</div>
         </Section>
       </div>
-      <div className="flex justify-end gap-2 px-6 py-3 border-t border-slate-200 bg-slate-50"><button className="btn btn-secondary" onClick={onClose}>Cancelar</button><button className="btn btn-primary" disabled={lendo} onClick={save}><Icon n="check" s={16}/>{lendo?'Lendo o link…':'Salvar família'}</button></div>
-    </div></div>;
+      <div className="flex flex-wrap justify-end gap-2 px-4 sm:px-6 py-3 border-t border-slate-200 bg-slate-50">
+        {!isNew&&<div className="flex gap-2 mr-auto"><button className="btn btn-danger-soft" onClick={()=>setCaixa('excluir')}><Icon n="trash" s={16}/>Excluir</button><button className="btn btn-secondary" onClick={copiar}><Icon n="copy" s={16}/>Copiar</button></div>}
+        <button className="btn btn-secondary" onClick={onClose}>Cancelar</button><button className="btn btn-primary" disabled={lendo} onClick={save}><Icon n="check" s={16}/>{lendo?'Lendo o link…':'Salvar família'}</button></div>
+    </div>
+    {caixa==='copiar'&&<CopiarBox f={init} onOk={onCopy} onClose={()=>setCaixa('')}/>}
+    {caixa==='excluir'&&<ExcluirBox f={init} onDelete={onDelete} onClose={()=>setCaixa('')}/>}
+    </div>;
 }
 
 /* ---------- Painel ---------- */
@@ -855,7 +895,7 @@ function Equipe(){
   /* Fila de envio guardada no aparelho: sobrevive a fechar o navegador sem internet */
   const p0=useMemo(()=>LS('cestas.pend',{ids:[],rotas:[]}),[]);
   const [pendN,setPendN]=useState(p0.ids.length+p0.rotas.length);
-  const fRef=useRef(fams),rRef=useRef(rotas),cRef=useRef(cfg),pend=useRef({ids:new Set(p0.ids),rotas:new Set(p0.rotas)}),inflight=useRef({ids:new Set(),rotas:new Set()}),timer=useRef(),baseRef=useRef(LS('cestas.base',{})),revRef=useRef(null),lastFull=useRef(0),flushing=useRef(false);
+  const fRef=useRef(fams),rRef=useRef(rotas),cRef=useRef(cfg),pend=useRef({ids:new Set(p0.ids),rotas:new Set(p0.rotas)}),inflight=useRef({ids:new Set(),rotas:new Set()}),timer=useRef(),baseRef=useRef(LS('cestas.base',{})),revRef=useRef(null),lastFull=useRef(0),flushing=useRef(false),delRef=useRef({});
   fRef.current=fams;rRef.current=rotas;cRef.current=cfg;
   const flash=(m,ms=2800)=>{setToast(m);setTimeout(()=>setToast(''),ms)};
   const setCfg=c=>{setCfgS(c);cRef.current=c;LSset('cestas.cfg',c)};
@@ -880,8 +920,9 @@ function Equipe(){
     setSync('Salvando…');
     try{
       const r=await api(c,'patch',{user:c.user,items,rotas:rs});if(!r.ok)throw new Error(r.error||'erro');
-      revRef.current=r.rev;let fs=fRef.current;const conf=[];
+      revRef.current=r.rev;let fs=fRef.current;const conf=[],exc=[];
       r.results.forEach(res=>{
+        if(res.deleted){fs=fs.filter(x=>x.ID!==res.ID);pend.current.ids.delete(res.ID);delete baseRef.current[res.ID];exc.push(res.ID);return;}
         if(res.tmpId&&res.tmpId!==res.ID){fs=fs.map(x=>x.ID===res.tmpId?{...x,ID:res.ID}:x);delete baseRef.current[res.tmpId];if(pend.current.ids.has(res.tmpId)){pend.current.ids.delete(res.tmpId);pend.current.ids.add(res.ID)}}
         baseRef.current[res.ID]=res.row;const n=normRow(res.row),ck=Object.keys(res.conflicts||{});
         fs=fs.map(x=>x.ID===res.ID?{...x,'Atualizado em':n['Atualizado em'],'Atualizado por':n['Atualizado por'],...Object.fromEntries(ck.map(k=>[k,n[k]]))}:x);
@@ -889,6 +930,7 @@ function Equipe(){
       inflight.current={ids:new Set(),rotas:new Set()};savePend();saveBase();
       fRef.current=fs;setFams(fs);persist(fs,rRef.current);setSync('Salvo');
       if(conf.length)flash('Conflito: outra pessoa alterou antes. Mantido o valor da planilha em '+conf.join('; '),9000);
+      else if(exc.length)flash(`${exc.join(', ')}: cadastro já excluído da planilha. A alteração feita aqui foi descartada.`,9000);
     }catch(e){
       setSync('Sem conexão: alterações guardadas no aparelho');
       inflight.current.ids.forEach(i=>pend.current.ids.add(i));inflight.current.rotas.forEach(i=>pend.current.rotas.add(i));inflight.current={ids:new Set(),rotas:new Set()};savePend();
@@ -905,7 +947,7 @@ function Equipe(){
   async function pull(c){
     const r=await api(c,'read');if(!r.ok)throw new Error(r.error||'resposta inválida');
     revRef.current=r.rev;lastFull.current=Date.now();
-    const server=r.cadastro.filter(o=>o.ID);if(!server.length&&fRef.current.length){setLive({t:Date.now(),ok:true});return;}
+    const server=r.cadastro.filter(o=>o.ID&&!(+r.rev<delRef.current[o.ID])); /* ignora leitura feita antes de uma exclusão */if(!server.length&&fRef.current.length){setLive({t:Date.now(),ok:true});return;}
     const cur=fRef.current,cm=Object.fromEntries(cur.map(f=>[f.ID,f])),out=[],ch=[],sm={};
     server.forEach(raw=>{sm[raw.ID]=1;const old=cm[raw.ID];
       if(old&&isPending(raw.ID)){out.push(old);return;}           // edição local pendente: mantém e preserva a base antiga
@@ -974,6 +1016,16 @@ function Equipe(){
   function saveFam(f){const isNew=!fRef.current.some(x=>x.ID===f.ID);if(isNew&&!cRef.current.url)f={...f,ID:nextId(fRef.current)};const old=fRef.current.find(x=>x.ID===f.ID);
     const rts=[f[R26],old&&old[R26]].filter(n=>n!==''&&n!=null);
     upd(fs=>{let r=isNew?[...fs,f]:fs.map(x=>x.ID===f.ID?f:x);rts.forEach(n=>{r=renum(r,+n)});return r},[f.ID,...rts.flatMap(n=>routeStops(fRef.current,n).map(s=>s.ID))]);setEditing(undefined);flash('Família salva');}
+  /* Exclusão: só com conexão (não entra na fila), para nunca apagar mais tarde algo que mudou nesse meio-tempo */
+  async function delFam(f){
+    const c=cRef.current;
+    if(c.url){let r;
+      try{r=await api(c,'excluir',{ID:f.ID,nome:(baseRef.current[f.ID]||f)[NM]})}catch(e){throw new Error('Sem conexão com a planilha. A exclusão não foi confirmada; tente de novo quando a internet voltar.')}
+      if(!r.ok)throw new Error(r.error==='Ação desconhecida'?'A planilha ainda usa a versão antiga do Code.gs. Publique a nova versão para poder excluir.':(r.error||'Não foi possível excluir.'));
+      delRef.current[f.ID]=delRef.current[r.ID]=+r.rev;}
+    [pend.current,inflight.current].forEach(p=>p.ids.delete(f.ID));delete baseRef.current[f.ID];saveBase();savePend();
+    const rt=f[R26],ficam=fRef.current.filter(x=>x.ID!==f.ID),n=renum(ficam,rt),mud=n.filter((x,i)=>x[ORD]!==ficam[i][ORD]).map(x=>x.ID);
+    upd(()=>n,mud);setEditing(undefined);flash('Cadastro excluído');}
   const tabs=[['painel','Painel','grid'],['cadastro','Cadastro','users'],['mapa','Mapa e rotas','map'],['msg','Mensagem','msg'],['entregas','Entregas','truck']];
   const st=!cfg.url?{c:'#94a3b8',t:'Modo offline',d:'Os dados ficam só neste navegador'}:!live?{c:'#94a3b8',t:'Conectando…'}:live.ok?{c:'#16a34a',t:'Conectado',d:'Atualizado às '+new Date(live.t).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}:{c:'#dc2626',t:'Sem conexão',d:'Tentando de novo'};
   return <div className="min-h-screen">
@@ -1003,7 +1055,7 @@ function Equipe(){
       :tab==='entregas'?<Entregas fams={fams} rotas={rotas} rd={cfg.ref} upd={upd} user={cfg.user} fresh={fresh} edit={edit} infs={infs} enviarFam={id=>{setFamInit({id,t:Date.now()});setTab('msg')}}/>
       :<Mensagens fams={fams} rd={cfg.ref} rotas={rotas} setRota={setRota} flash={flash} cfg={cfg} famInit={famInit}/>}
     </main>
-    {editing!==undefined&&<FamModal key={editing?editing.ID:'new'} init={editing||blank(tmpId())} isNew={!editing} onSave={saveFam} onClose={()=>setEditing(undefined)} cfg={cfg} rd={cfg.ref}/>}
+    {editing!==undefined&&<FamModal key={editing?editing.ID:'new'} init={editing||blank(tmpId())} isNew={!editing||!fams.some(x=>x.ID===editing.ID)} onSave={saveFam} onCopy={setEditing} onDelete={delFam} onClose={()=>setEditing(undefined)} cfg={cfg} rd={cfg.ref}/>}
     {showCfg&&<Config cfg={cfg} setCfg={setCfg} onClose={()=>setShowCfg(false)} load={loadSheet} syncNow={syncNow} wipe={wipe} pendN={pendN}/>}
     {toast&&<div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[3000] max-w-[92vw] flex items-center gap-2 bg-slate-900 text-white pl-3 pr-4 py-2.5 rounded-lg shadow-lg text-sm" role="status"><Icon n="info" s={16} className="text-emerald-300 shrink-0"/>{toast}</div>}
   </div>;
